@@ -1,18 +1,17 @@
 ## AnyPath for Windows v1.1.0
 
-基于上游 [m1kasaz/anypath](https://github.com/m1kasaz/anypath)（MIT）的 Windows 10/11 原生 C# / .NET 8 / WPF 移植版。
+按一下 `Ctrl + 2`，把 Windows 上任意文件、代码行号、聊天/终端选字和网页元素变成 AI 工具可直接读取的纯文本路径。
 
-### 本版亮点
-- **代码库精简 51%（零功能破坏）**：由 8,397 行精简至 4,117 行，消除重复扫描器/工厂/P/Invoke 死代码，全部 F1–F27 能力完整保留。
-- **后台 STA 捕获引擎**：捕获全流程离开 WPF UI 线程，彻底消除托盘冻结。
-- **托盘历史弹窗效率跃迁**：内置实时筛选框、`1–9` / `Alt+1..9` 一键复制、`↑↓` + `Enter`、`Ctrl+O` 定位、`Delete` 删除、外部拖放自动收起、多显示器 PerMonitorV2 DPI 定位。
-- **Web 历史面板实时化**：新增 SSE（`/api/events`）实时推送与全键盘流（`/`、`↑↓`/`j`/`k`、`Enter`、`Space`、`Del`），详情支持一键复制路径/正文。
-- **浏览器捕获与拾取器升级**：无 scheme 地址栏直读、拾取器钩子零阻塞、静止零闪烁、支持鼠标滚轮调层级、高 DPI 精准框选。
-- **实时深浅主题跟随** + **26 条隐式不变量审计与 22 组反例修复**（含 `Ctrl+F` 快捷键解析越界、上下文上下颠倒、命名管道句柄死锁、UTF-8 HTTP 字节分帧错位、NSIS 卸载保留个人数据跳行修复等），通过 85 项自动化自检。
+### 新版特性
+- **全局捕获更流畅**：捕获流程在后台异步执行，不再卡顿托盘界面；实时跟随 Windows 深色/浅色主题切换。
+- **托盘历史弹窗升级**：新增即时搜索框、`1–9` 一键复制、`↑↓` + `Enter`、`Ctrl+O` 资源管理器定位、`Delete` 删除、外部拖放自动收起，支持多显示器 DPI 精准定位。
+- **本地历史面板实时同步**：捕获后毫秒级实时更新，支持全键盘操作（`/`、`↑↓`、`Enter`、`Space`、`Del`）以及详情一键复制路径或完整正文。
+- **浏览器捕获更顺手**：悬浮元素拾取支持鼠标滚轮调层级、静止零闪烁与高 DPI 精准框选；地址栏读取不再抢焦点。
+- **稳定性与细节修复**：修复 `Ctrl+F` 快捷键录制/解析异常、聊天上下文顺序、含特殊符号窗口标题解析、多屏提示位置及卸载保留个人数据选项等问题。
 
-### 下载说明
+### 下载文件
 - **`AnyPath-Setup-1.1.0.exe`**（推荐）：标准安装向导，内置 Microsoft .NET 8 Desktop Runtime 8.0.28 x64。
 - **`AnyPath-Portable-1.1.0.zip`**：免安装绿色版（需本机已安装 .NET 8 Desktop Runtime）。
-- **`SHA256SUMS.txt`**：发布产物校验值。
+- **`SHA256SUMS.txt`**：校验值文件。
 
-> 协议：MIT License（保留原项目 `m1kasaz` 版权声明及本 Windows 移植版 `Schemingboy` 版权声明，见 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`）。
+> 协议：MIT License（基于社区独立移植，致谢上游 [m1kasaz/anypath](https://github.com/m1kasaz/anypath)，详见 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`）。
