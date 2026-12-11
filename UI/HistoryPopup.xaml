@@ -1,0 +1,94 @@
+<Window x:Class="AnyPath.UI.HistoryPopup"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="AnyPath" Width="440" SizeToContent="Height" MaxHeight="720"
+        WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
+        Background="{DynamicResource BgBrush}" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        PreviewKeyDown="Window_PreviewKeyDown">
+  <Window.Resources>
+    <Style x:Key="RowContainer" TargetType="ListBoxItem">
+      <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border x:Name="Bd" Background="Transparent" CornerRadius="9" Padding="9,7" Margin="0,1" BorderThickness="1" BorderBrush="Transparent">
+              <ContentPresenter />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverBrush}" /></Trigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverBrush}" />
+                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+
+  <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="12" Background="{DynamicResource SurfaceBrush}">
+    <Grid>
+      <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+
+      <Grid Grid.Row="0" Margin="14,12,12,8">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+        <Border Width="26" Height="26" CornerRadius="7" Background="#0F172A" VerticalAlignment="Center">
+          <TextBlock Text="/" Foreground="#38BDF8" FontSize="17" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
+        <StackPanel Grid.Column="1" Margin="9,0,0,0" VerticalAlignment="Center">
+          <TextBlock Text="AnyPath" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+          <TextBlock x:Name="StatusText" Text="历史就在手边" FontSize="10.5" Foreground="{DynamicResource MutedBrush}" />
+        </StackPanel>
+        <Border Grid.Column="2" Background="{DynamicResource AccentSoftBrush}" CornerRadius="999" Padding="8,3" VerticalAlignment="Center">
+          <TextBlock x:Name="HotkeyText" Text="Ctrl+2" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentTextBrush}" />
+        </Border>
+      </Grid>
+
+      <Border Grid.Row="1" Margin="10,0,10,6" CornerRadius="8" Background="{DynamicResource CodeBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+        <Grid>
+          <TextBox x:Name="SearchBox" Background="Transparent" BorderThickness="0" Padding="9,5" FontSize="12"
+                   Foreground="{DynamicResource TextBrush}" CaretBrush="{DynamicResource AccentBrush}" TextChanged="SearchBox_TextChanged" />
+          <TextBlock x:Name="SearchHint" Text="输入筛选… (1-9 复制 · Enter 确认 · Ctrl+O 定位 · Del 删除)" FontSize="11"
+                     Foreground="{DynamicResource MutedBrush}" Margin="10,6,8,0" IsHitTestVisible="False" />
+        </Grid>
+      </Border>
+
+      <Grid Grid.Row="2" Margin="8,0,8,4">
+        <ListBox x:Name="HistoryList" Background="Transparent" BorderThickness="0" MaxHeight="440"
+                 ItemContainerStyle="{StaticResource RowContainer}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionMode="Single">
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <Grid Background="Transparent" MouseLeftButtonDown="Row_MouseLeftButtonDown" MouseMove="Row_MouseMove" MouseLeftButtonUp="Row_MouseLeftButtonUp" Tag="{Binding}">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="22" /><ColumnDefinition Width="24" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding Number}" FontSize="10.5" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding Glyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
+                <StackPanel Grid.Column="2" Margin="4,0,8,0" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Title}" FontSize="12.5" Foreground="{DynamicResource TextBrush}" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
+                </StackPanel>
+                <TextBlock Grid.Column="3" Text="{Binding Time}" FontSize="10" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <StackPanel x:Name="EmptyPanel" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="20,22,20,26" Visibility="Collapsed">
+          <TextBlock x:Name="EmptyTitle" Text="暂无记录" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" HorizontalAlignment="Center" />
+          <TextBlock Text="选中文件、代码、网页或聊天内容，按一次快捷键。" FontSize="11" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center" Margin="0,5,0,0" />
+        </StackPanel>
+      </Grid>
+
+      <Border Grid.Row="3" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="8,6">
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+          <StackPanel Orientation="Horizontal">
+            <Button Style="{StaticResource FlatBtn}" Content="历史面板…" Click="OpenPanel_Click" />
+            <Button Style="{StaticResource FlatBtn}" Content="设置…" Click="OpenSettings_Click" />
+            <Button Style="{StaticResource FlatBtn}" Content="缓存" Click="OpenCaptures_Click" />
+          </StackPanel>
+          <Button Grid.Column="1" Style="{StaticResource FlatBtn}" Content="退出" Click="Quit_Click" />
+        </Grid>
+      </Border>
+    </Grid>
+  </Border>
+</Window>

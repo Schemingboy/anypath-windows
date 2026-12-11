@@ -1,0 +1,12 @@
+bin/
+obj/
+dist/
+installer/payload/
+installer/*.exe
+*.exe
+*.zip
+*.user
+*.suo
+.vs/
+.vscode/
+.local/
