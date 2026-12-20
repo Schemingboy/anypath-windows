@@ -15,11 +15,10 @@ public static class ChatFileResolver
     private static readonly Regex FileNameRe = new(@"\.(?:mp4|mov|mkv|avi|webm|mp3|wav|m4a|flac|png|jpe?g|gif|webp|pdf|md|txt|py|js|ts|json|zip|rar|7z|docx?|xlsx?|pptx?|exe|apk|dmg|iso)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex DupSuffixRe = new(@"(?:\s*\(\d+\)|_\d+|-\d+)(?=\.[^.]+$)", RegexOptions.Compiled);
 
-    public static ResolvedResult? TryCaptureHovered(ForegroundApp app, bool quoteSpaces)
+    public static CaptureResult? TryCaptureHovered(ForegroundApp app, bool quoteSpaces)
     {
         if (!ChatApps.Contains(app.ProcessName) || ParseFileCard(CollectNearbyTexts(app.Hwnd)) is not { } parsed) return null;
-        var path = FindDownloadedFile(parsed.Names, parsed.BinaryBytes, parsed.DecimalBytes);
-        return path is null ? null : ResolvedResult.FromPaths([path], "chat-file", quoteSpaces);
+        return FindCandidates(parsed.Names, parsed.BinaryBytes, parsed.DecimalBytes, quoteSpaces);
     }
 
     private static List<string> CollectNearbyTexts(IntPtr hwnd)
@@ -75,20 +74,28 @@ public static class ChatFileResolver
     }
 
     public static string? FindDownloadedFile(IReadOnlyList<string> names, long? bin, long? dec, IEnumerable<string>? searchRoots = null, int timeoutMs = 1200)
+        => FindCandidates(names, bin, dec, false, searchRoots, timeoutMs)?.Result?.OriginalPaths[0];
+
+    public static CaptureResult? FindCandidates(IReadOnlyList<string> names, long? bin, long? dec, bool quote, IEnumerable<string>? searchRoots = null, int timeoutMs = 1200)
     {
         List<(string Path, DateTime Time)> exact = []; List<(string Path, DateTime Time, double Score)> fuzzy = [];
-        PathUtil.WalkFiles(searchRoots ?? DefaultRoots(), SkipDirs, timeoutMs, 8000, file =>
+        var complete = PathUtil.WalkFiles(searchRoots ?? DefaultRoots(), SkipDirs, timeoutMs, 8000, file =>
         {
-            var fn = Path.GetFileName(file); var time = PathUtil.SafeLastWrite(file);
-            if (names.Any(n => fn.Equals(n, StringComparison.OrdinalIgnoreCase))) { exact.Add((file, time)); return exact.Count < 4; }
+            var fn = Path.GetFileName(file);
+            if (names.Any(n => fn.Equals(n, StringComparison.OrdinalIgnoreCase)) && SizeMatches(file, bin, dec)) { exact.Add((file, PathUtil.SafeLastWrite(file))); return exact.Count < 4; }
             var ext = Path.GetExtension(fn);
             if (ext.Length == 0 || !names.Any(n => n.EndsWith(ext, StringComparison.OrdinalIgnoreCase)) || !SizeMatches(file, bin, dec)) return true;
             var score = names.Max(n => Similarity(n, fn));
-            if (score >= 0.62) fuzzy.Add((file, time, score));
+            if (score >= 0.62) fuzzy.Add((file, PathUtil.SafeLastWrite(file), score));
             return true;
         });
-        return exact.Count > 0 ? exact.OrderByDescending(x => x.Time).First().Path
-            : fuzzy.Count > 0 ? fuzzy.OrderByDescending(x => x.Score).ThenByDescending(x => x.Time).First().Path : null;
+        var paths = exact.Count > 0 ? exact.Select(x => x.Path)
+            : fuzzy.OrderByDescending(x => x.Score).Select(x => x.Path);
+        var options = paths.Distinct(StringComparer.OrdinalIgnoreCase).Take(12)
+            .Select(p => ResolvedResult.FromPaths([p], "chat-file", quote)).ToList();
+        if (options.Count == 0) return null;
+        var reason = !complete ? "搜索未完成，请核对附件" : exact.Count == 0 ? "文件名相似，请核对附件" : "文件名和大小匹配";
+        return CaptureResult.Decide(options, reason, !complete || exact.Count == 0 || bin is null && dec is null);
     }
 
     private static bool SizeMatches(string file, long? bin, long? dec)

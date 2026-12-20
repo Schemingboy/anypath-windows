@@ -18,13 +18,17 @@ namespace AnyPath.Interop;
 public static class NativeMethods
 {
     public const int WM_HOTKEY = 0x0312, WH_KEYBOARD_LL = 13, WH_MOUSE_LL = 14, WM_KEYDOWN = 0x0100, WM_SYSKEYDOWN = 0x0104, WM_MOUSEMOVE = 0x0200, WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202, WM_RBUTTONDOWN = 0x0204, WM_RBUTTONUP = 0x0205, WM_MOUSEWHEEL = 0x020A;
-    public const int VK_CONTROL = 0x11, VK_ESCAPE = 0x1B, VK_RETURN = 0x0D, VK_UP = 0x26, VK_DOWN = 0x28, VK_W = 0x57, VK_S = 0x53, VK_C = 0x43, VK_L = 0x4C;
-    public const int GWL_EXSTYLE = -20, WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000, SW_HIDE = 0, SW_SHOWNA = 8, DWMWA_USE_IMMERSIVE_DARK_MODE = 20, DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2, CF_UNICODETEXT = 13, CF_HDROP = 15;
+    public const int VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_LMENU = 0xA4, VK_RMENU = 0xA5, VK_LWIN = 0x5B, VK_RWIN = 0x5C, VK_ESCAPE = 0x1B, VK_RETURN = 0x0D, VK_UP = 0x26, VK_DOWN = 0x28, VK_W = 0x57, VK_S = 0x53, VK_C = 0x43, VK_L = 0x4C;
+    public const int GWL_EXSTYLE = -20, WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000, SW_HIDE = 0, SW_SHOWNA = 8, DWMWA_USE_IMMERSIVE_DARK_MODE = 20, DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2, CF_UNICODETEXT = 13, CF_HDROP = 15, SM_CXDRAG = 68, SM_CYDRAG = 69;
     public const uint INPUT_KEYBOARD = 1, KEYEVENTF_KEYUP = 2, WM_COPY = 0x0301, SMTO_ABORTIFHUNG = 2, GMEM_MOVEABLE = 2, SWP_NOACTIVATE = 0x10, SWP_SHOWWINDOW = 0x40, MONITOR_DEFAULTTONEAREST = 2, FILE_TYPE_DISK = 1, PROCESS_QUERY_LIMITED_INFORMATION = 0x1000, PROCESS_DUP_HANDLE = 0x0040, DUPLICATE_SAME_ACCESS = 2;
 
     public delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int nIndex);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int max);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
@@ -79,8 +83,25 @@ public static class NativeMethods
         SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
     }
 
-    public static void SendCtrl(int vk) => SendKeyCombo((VK_CONTROL, false), ((uint)vk, false), ((uint)vk, true), (VK_CONTROL, true));
-    public static void SendCtrlLegacy(int vk) { keybd_event(VK_CONTROL, 0, 0, UIntPtr.Zero); keybd_event((byte)vk, 0, 0, UIntPtr.Zero); keybd_event((byte)vk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero); keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero); }
+    public static void ReleaseBlockingModifiers()
+    {
+        var ups = new List<(uint, bool)>(6);
+        foreach (var vk in new[] { VK_MENU, VK_LMENU, VK_RMENU, VK_SHIFT, VK_LWIN, VK_RWIN })
+            if ((GetAsyncKeyState(vk) & 0x8000) != 0) ups.Add(((uint)vk, true));
+        if (ups.Count > 0) { SendKeyCombo(ups.ToArray()); Thread.Sleep(15); }
+    }
+
+    public static void SendCtrl(int vk)
+    {
+        ReleaseBlockingModifiers();
+        SendKeyCombo((VK_CONTROL, false), ((uint)vk, false), ((uint)vk, true), (VK_CONTROL, true));
+    }
+
+    public static void SendCtrlLegacy(int vk)
+    {
+        ReleaseBlockingModifiers();
+        keybd_event(VK_CONTROL, 0, 0, UIntPtr.Zero); keybd_event((byte)vk, 0, 0, UIntPtr.Zero); keybd_event((byte)vk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero); keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+    }
 
     public static bool SendCopyToFocus()
     {
@@ -107,6 +128,20 @@ public static class NativeMethods
         try { if (GetDpiForMonitor(hMon, 0, out var dpiX, out _) == 0 && dpiX >= 96) scale = dpiX / 96.0; } catch { }
         var w = mi.rcWork;
         return (new System.Windows.Rect(w.Left / scale, w.Top / scale, w.Width / scale, w.Height / scale), scale);
+    }
+
+    public static void MoveWindowDip(IntPtr hwnd, double leftDip, double topDip, double scale)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        SetWindowPos(hwnd, new IntPtr(-1), (int)Math.Round(leftDip * scale), (int)Math.Round(topDip * scale), 0, 0, 0x0001 | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+
+    public static (int X, int Y) DragThreshold() => (Math.Max(4, GetSystemMetrics(SM_CXDRAG)), Math.Max(4, GetSystemMetrics(SM_CYDRAG)));
+
+    public static void RestoreForeground(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return;
+        try { SetForegroundWindow(hwnd); } catch { }
     }
 
     public static void ApplyWindowChrome(IntPtr hwnd)

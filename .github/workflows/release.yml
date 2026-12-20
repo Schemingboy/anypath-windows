@@ -22,44 +22,26 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Build Release (Framework-Dependent, PublishSingleFile=false)
-        run: dotnet build .\AnyPath.csproj -c Release -p:SelfContained=false -p:PublishSingleFile=false
-
-      - name: Run 85-Check Functional & Invariant SelfTest
-        run: dotnet run --project .\tests\AnyPath.SelfTest\AnyPath.SelfTest.csproj -c Release
-
-      - name: Publish Framework-Dependent Directory & Portable Zip
+      - name: Build, test and package
         shell: pwsh
         run: |
           $ver = (Select-Xml -Path .\AnyPath.csproj -XPath '//Version').Node.InnerText
-          dotnet publish .\AnyPath.csproj -c Release -p:SelfContained=false -p:PublishSingleFile=false -o .\dist\AnyPath-Framework
-          Copy-Item -Force .\LICENSE, .\THIRD_PARTY_NOTICES.md .\dist\AnyPath-Framework\
-          Compress-Archive -Path .\dist\AnyPath-Framework\* -DestinationPath ".\AnyPath-Portable-$ver.zip" -CompressionLevel Optimal
-          "APP_VERSION=$ver" >> $env:GITHUB_ENV
-
-      - name: Prepare .NET Desktop Runtime & Build NSIS Installer
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-        shell: pwsh
-        run: |
-          .\installer\prepare.ps1
-          $makensis = @(
-            'C:\Program Files (x86)\NSIS\makensis.exe',
-            'C:\Program Files\NSIS\makensis.exe'
-          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $makensis) {
-            choco install nsis -y --no-progress
-            $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$ver") { throw "Tag must match v$ver" }
+          $output = Join-Path $env:RUNNER_TEMP 'AnyPath-releases'
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -or $env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            $nsis = @('C:\Program Files (x86)\NSIS\makensis.exe','C:\Program Files\NSIS\makensis.exe') |
+              Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (!$nsis) {
+              choco install nsis -y --no-progress
+              if ($LASTEXITCODE) { throw 'NSIS unavailable' }
+              $nsis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+            }
+            .\installer\package.ps1 -OutputRoot $output -Makensis $nsis
+          } else {
+            .\installer\package.ps1 -OutputRoot $output -PortableOnly
           }
-          & $makensis .\installer\AnyPath.nsi
-          if ($LASTEXITCODE -ne 0) { throw "makensis failed: $LASTEXITCODE" }
-          Move-Item -Force ".\installer\AnyPath-Setup-$($env:APP_VERSION).exe" ".\AnyPath-Setup-$($env:APP_VERSION).exe"
-
-          $ver = $env:APP_VERSION
-          $lines = @(
-            "$((Get-FileHash ".\AnyPath-Setup-$ver.exe" -Algorithm SHA256).Hash)  AnyPath-Setup-$ver.exe",
-            "$((Get-FileHash ".\AnyPath-Portable-$ver.zip" -Algorithm SHA256).Hash)  AnyPath-Portable-$ver.zip"
-          )
-          $lines -join "`n" | Set-Content -Encoding UTF8 .\SHA256SUMS.txt
+          "APP_VERSION=$ver" >> $env:GITHUB_ENV
+          "PACKAGE_DIR=$output\$ver" >> $env:GITHUB_ENV
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -69,9 +51,9 @@ jobs:
         run: |
           $ver = $env:APP_VERSION
           $tag = $env:GITHUB_REF_NAME
-          gh release create $tag `
-            ".\AnyPath-Setup-$ver.exe" `
-            ".\AnyPath-Portable-$ver.zip" `
-            ".\SHA256SUMS.txt" `
+          gh release create $tag --verify-tag --draft `
+            "$env:PACKAGE_DIR\AnyPath-Setup-$ver.exe" `
+            "$env:PACKAGE_DIR\AnyPath-Portable-$ver.zip" `
+            "$env:PACKAGE_DIR\SHA256SUMS.txt" `
             --title "AnyPath for Windows $tag" `
             --notes-file .\RELEASE_NOTES.md

@@ -4,17 +4,20 @@ using AnyPath.Interop;
 
 namespace AnyPath.Core;
 
+public enum HotkeyAction { Capture = 0x4150, History = 0x4151, Shelf = 0x4152 }
+
 public sealed class HotkeyManager : IDisposable
 {
-    private const int HotkeyId = 0x4150;
     private readonly HwndSource _source;
-    private Shortcut? _current;
-    private Shortcut? _beforeRecording;
+    private readonly Dictionary<HotkeyAction, Shortcut> _registered = [];
+    private Dictionary<HotkeyAction, Shortcut>? _beforeRecording;
     private bool _disposed;
 
     public event Action? Pressed;
-    public Shortcut? Current => _current;
-    public bool IsActive => _current is not null;
+    public event Action<HotkeyAction>? ActionPressed;
+    public Shortcut? Current => _registered.GetValueOrDefault(HotkeyAction.Capture);
+    public Shortcut? GetShortcut(HotkeyAction action) => _registered.GetValueOrDefault(action);
+    public bool IsActive => _registered.ContainsKey(HotkeyAction.Capture);
     public IntPtr Handle => _source.Handle;
 
     public HotkeyManager()
@@ -23,48 +26,92 @@ public sealed class HotkeyManager : IDisposable
         _source.AddHook(WndProc);
     }
 
-    public bool TryRegister(Shortcut shortcut, out string error)
+    public bool TryRegister(Shortcut shortcut, out string error) => TryRegister(HotkeyAction.Capture, shortcut, out error);
+
+    public bool TryRegister(HotkeyAction action, Shortcut? shortcut, out string error)
     {
         error = "";
-        var previous = _current;
-        Unregister();
-        if (NativeMethods.RegisterHotKey(_source.Handle, HotkeyId, shortcut.RegisterModifiers, shortcut.VirtualKey))
+        if (shortcut is not null && _registered.Any(kv => kv.Key != action && kv.Value == shortcut))
         {
-            _current = shortcut;
+            error = $"快捷键 {shortcut.Label} 已分配给 AnyPath 的另一项功能。";
+            return false;
+        }
+        var hadPrev = _registered.TryGetValue(action, out var previous);
+        Unregister(action);
+        if (shortcut is null) return true;
+        if (NativeMethods.RegisterHotKey(_source.Handle, (int)action, shortcut.RegisterModifiers, shortcut.VirtualKey))
+        {
+            _registered[action] = shortcut;
             return true;
         }
         var code = Marshal.GetLastWin32Error();
-        if (previous is not null &&
-            NativeMethods.RegisterHotKey(_source.Handle, HotkeyId, previous.RegisterModifiers, previous.VirtualKey))
-            _current = previous;
+        if (hadPrev && previous is not null &&
+            NativeMethods.RegisterHotKey(_source.Handle, (int)action, previous.RegisterModifiers, previous.VirtualKey))
+            _registered[action] = previous;
         error = code == 1409
             ? $"快捷键 {shortcut.Label} 已被其他程序占用。"
             : $"无法注册 {shortcut.Label}（Win32 错误 {code}）。";
         return false;
     }
 
-    public void BeginRecording() { _beforeRecording = _current; Unregister(); }
+    public bool TryRegisterAll(Shortcut capture, Shortcut? history, Shortcut? shelf, out List<string> errors)
+    {
+        errors = [];
+        var snapshot = new Dictionary<HotkeyAction, Shortcut>(_registered);
+        UnregisterAll();
+        if (!TryRegister(HotkeyAction.Capture, capture, out var capErr))
+        {
+            errors.Add(capErr);
+            RestoreSnapshot(snapshot);
+            return false;
+        }
+        if (history is not null && !TryRegister(HotkeyAction.History, history, out var histErr)) errors.Add($"历史弹窗：{histErr}");
+        if (shelf is not null && !TryRegister(HotkeyAction.Shelf, shelf, out var shelfErr)) errors.Add($"收集栏：{shelfErr}");
+        return true;
+    }
+
+    public void BeginRecording()
+    {
+        _beforeRecording = new Dictionary<HotkeyAction, Shortcut>(_registered);
+        UnregisterAll();
+    }
 
     public void CancelRecording()
     {
         if (_beforeRecording is null) return;
-        TryRegister(_beforeRecording, out _);
+        var prev = _beforeRecording;
         _beforeRecording = null;
+        RestoreSnapshot(prev);
     }
 
-    public void Unregister()
+    public void Unregister() => UnregisterAll();
+
+    public void Unregister(HotkeyAction action)
     {
-        if (_current is null) return;
-        NativeMethods.UnregisterHotKey(_source.Handle, HotkeyId);
-        _current = null;
+        if (!_registered.Remove(action)) return;
+        NativeMethods.UnregisterHotKey(_source.Handle, (int)action);
+    }
+
+    public void UnregisterAll()
+    {
+        foreach (var act in _registered.Keys.ToList()) NativeMethods.UnregisterHotKey(_source.Handle, (int)act);
+        _registered.Clear();
+    }
+
+    private void RestoreSnapshot(Dictionary<HotkeyAction, Shortcut> snapshot)
+    {
+        UnregisterAll();
+        foreach (var (act, sc) in snapshot) TryRegister(act, sc, out _);
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == NativeMethods.WM_HOTKEY && wParam.ToInt32() == HotkeyId)
+        if (msg == NativeMethods.WM_HOTKEY && Enum.IsDefined(typeof(HotkeyAction), wParam.ToInt32()))
         {
+            var action = (HotkeyAction)wParam.ToInt32();
             handled = true;
-            Pressed?.Invoke();
+            if (action == HotkeyAction.Capture) Pressed?.Invoke();
+            ActionPressed?.Invoke(action);
         }
         return IntPtr.Zero;
     }
@@ -73,7 +120,7 @@ public sealed class HotkeyManager : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        Unregister();
+        UnregisterAll();
         _source.RemoveHook(WndProc);
         _source.Dispose();
     }

@@ -12,12 +12,11 @@ New-Item -ItemType Directory -Force -Path $payload | Out-Null
 
 if (-not (Test-Path -LiteralPath $target)) {
     Write-Host "下载 .NET 8 Desktop Runtime 8.0.28..."
-    Invoke-WebRequest -Uri $url -OutFile $target -UseBasicParsing
+    Invoke-WebRequest -Uri $url -OutFile $target -UseBasicParsing -TimeoutSec 120
 }
 
 $hash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
 if ($hash -ne $expectedSha256) {
-    Remove-Item -LiteralPath $target -Force
     throw "运行时安装器 SHA256 不匹配：$hash"
 }
 

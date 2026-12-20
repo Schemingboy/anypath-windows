@@ -21,50 +21,35 @@ public static class MediaResolver
         app.ClassName.Contains("VLC", StringComparison.OrdinalIgnoreCase) ||
         Path.GetFileNameWithoutExtension(app.ExePath).Contains("VLC", StringComparison.OrdinalIgnoreCase);
 
-    public static ResolvedResult? Capture(ForegroundApp app, bool quoteSpaces)
+    public static CaptureResult? Capture(ForegroundApp app, bool quoteSpaces)
     {
-        var path = FindMediaPath(app);
-        return path is null ? null : ResolvedResult.FromPaths([path], "active-media", quoteSpaces);
-    }
-
-    private static string? FindMediaPath(ForegroundApp app)
-    {
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var roots = new[] { app.WorkingDirectory ?? "", Path.Combine(home, "Videos"), Path.Combine(home, "Music"),
-            Path.Combine(home, "Downloads"), Environment.GetFolderPath(Environment.SpecialFolder.Desktop) };
-
-        foreach (Match m in FileNameRe.Matches(app.Title))
-        {
-            var name = m.Groups["name"].Value.Trim();
-            if (Path.IsPathRooted(name) && File.Exists(name)) return Path.GetFullPath(name);
-            foreach (var r in roots.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase))
-            {
-                var cand = Path.Combine(r, name);
-                if (File.Exists(cand)) return cand;
-            }
-        }
-
-        foreach (var arg in CommandLineArguments.Split(app.CommandLine).Skip(1))
-        {
-            var clean = PathUtil.UnquotePath(arg);
-            if (File.Exists(clean) && HistoryStore.MediaExts.Contains(Path.GetExtension(clean)))
-                return Path.GetFullPath(clean);
-        }
-
-        var open = OpenFileHandleResolver.FindOpenMedia(app.ProcessId);
-        if (open is not null) return open;
-
-        var titleNames = FileNameRe.Matches(app.Title).Select(m => m.Groups["name"].Value.Trim())
+        var names = FileNameRe.Matches(app.Title).Select(m => m.Groups["name"].Value.Trim())
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (titleNames.Count == 0) return null;
+        var opened = OpenFileHandleResolver.GetOpenFiles(app.ProcessId)
+            .Where(p => HistoryStore.MediaExts.Contains(Path.GetExtension(p))).ToList();
+        var verified = opened.Where(p => names.Contains(Path.GetFileName(p))).ToList();
+        if (verified.Count > 0) return Choose(verified, true, quoteSpaces);
 
-        string? hit = null;
-        PathUtil.WalkFiles(roots.Skip(1), EmptySkip, 800, 5000, f =>
+        var paths = new HashSet<string>(opened, StringComparer.OrdinalIgnoreCase);
+        foreach (var p in CommandLineArguments.Split(app.CommandLine).Skip(1))
+            if (Path.IsPathFullyQualified(p) && File.Exists(p) && HistoryStore.MediaExts.Contains(Path.GetExtension(p)))
+                paths.Add(p);
+        if (names.Count > 0)
         {
-            if (!titleNames.Contains(Path.GetFileName(f))) return true;
-            hit = f;
-            return false;
-        });
-        return hit;
+            paths.RemoveWhere(p => !names.Contains(Path.GetFileName(p)));
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string[] roots = [app.WorkingDirectory ?? "", Path.Combine(home, "Videos"), Path.Combine(home, "Music"),
+                Path.Combine(home, "Downloads"), Environment.GetFolderPath(Environment.SpecialFolder.Desktop)];
+            PathUtil.WalkFiles(roots, EmptySkip, 800, 5000, p =>
+            {
+                if (names.Contains(Path.GetFileName(p))) paths.Add(p);
+                return paths.Count < 12;
+            });
+        }
+        return paths.Count == 0 ? null : Choose(paths, false, quoteSpaces);
     }
+
+    private static CaptureResult Choose(IEnumerable<string> paths, bool verified, bool quote)
+        => CaptureResult.Decide(paths.Select(p => ResolvedResult.FromPaths([p], "active-media", quote)).ToList(),
+            verified ? "播放窗口标题与打开的文件匹配" : "无法确认当前播放项", !verified);
 }

@@ -1,0 +1,81 @@
+<Window x:Class="AnyPath.UI.ShelfWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="AnyPath · 收集栏" Width="468" Height="556" MinWidth="380" MinHeight="380"
+ Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextBrush}"
+ FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"
+ UseLayoutRounding="True" SnapsToDevicePixels="True"
+ WindowStyle="None" WindowStartupLocation="Manual" PreviewKeyDown="OnKey">
+ <WindowChrome.WindowChrome><WindowChrome CaptionHeight="0" ResizeBorderThickness="5" GlassFrameThickness="0" CornerRadius="0"/></WindowChrome.WindowChrome>
+ <Grid x:Name="Body">
+  <Grid.ColumnDefinitions>
+   <ColumnDefinition x:Name="HistoryColumn" Width="0"/>
+   <ColumnDefinition x:Name="ShelfColumn" Width="*"/>
+  </Grid.ColumnDefinitions>
+  <Border x:Name="HistoryPane" ClipToBounds="True" Visibility="Collapsed"/>
+  <Border x:Name="ShelfPane" Grid.Column="1" AllowDrop="True" Drop="AddFiles" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Padding="14,12">
+  <Grid>
+   <Grid.RowDefinitions>
+    <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+    <RowDefinition Height="0.68*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+   </Grid.RowDefinitions>
+  <DockPanel Margin="0,0,0,10" Background="Transparent" MouseLeftButtonDown="HeaderDrag">
+   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+    <Button x:Name="OpenSettings" Style="{StaticResource FlatBtn}" Content="设置" Click="SettingsClick" Margin="0,0,6,0"/>
+    <Button x:Name="Pin" Content="置顶" Style="{StaticResource FlatBtn}" Padding="10,5" Margin="0,0,6,0" Click="PinClick"/>
+    <Button x:Name="Toggle" Style="{StaticResource FlatBtn}" Padding="10,5" Click="ToggleClick"/>
+    <Button x:Name="CloseShelf" Style="{StaticResource FlatBtn}" Margin="6,0,0,0" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Content="&#xE8BB;" ToolTip="关闭收集栏，保留本次材料" AutomationProperties.Name="关闭收集栏" Click="CloseShelfClick"/>
+   </StackPanel>
+   <TextBlock x:Name="Count" VerticalAlignment="Center" FontSize="15" FontWeight="SemiBold"/>
+  </DockPanel>
+  <Grid Grid.Row="1">
+   <ListBox x:Name="Entries" SelectionChanged="Selection" BorderThickness="0" Background="Transparent"
+    Foreground="{DynamicResource TextBrush}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Padding="0,0,2,0">
+    <ListBox.ItemContainerStyle>
+     <Style TargetType="ListBoxItem">
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+       <Border x:Name="Row" CornerRadius="8" Background="Transparent" Padding="10,8" Margin="0,1">
+        <ContentPresenter/>
+       </Border>
+       <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource HoverBrush}"/></Trigger>
+        <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource AccentSoftBrush}"/></Trigger>
+       </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+     </Style>
+    </ListBox.ItemContainerStyle>
+    <ListBox.ItemTemplate><DataTemplate>
+     <StackPanel ToolTip="{Binding Reference}">
+      <DockPanel>
+       <TextBlock DockPanel.Dock="Right" Text="{Binding Kind}" Foreground="{DynamicResource MutedBrush}" Margin="10,0,0,0" FontSize="11"/>
+       <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="Medium" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextBrush}"/>
+      </DockPanel>
+      <TextBlock Text="{Binding Reference}" TextTrimming="CharacterEllipsis" FontSize="11" Margin="0,2,0,0" Foreground="{DynamicResource MutedBrush}"/>
+     </StackPanel>
+    </DataTemplate></ListBox.ItemTemplate>
+   </ListBox>
+   <TextBlock x:Name="Empty" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{DynamicResource MutedBrush}" Text="暂无材料" TextAlignment="Center" TextWrapping="Wrap"/>
+  </Grid>
+  <DockPanel Grid.Row="2" Margin="0,8">
+   <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+    <Button x:Name="Up" Content="&#xE74A;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11.5" Style="{StaticResource FlatBtn}" Padding="8,6" ToolTip="上移" Click="Move"/>
+    <Button x:Name="Down" Content="&#xE74B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11.5" Style="{StaticResource FlatBtn}" Padding="8,6" ToolTip="下移" Click="Move"/>
+    <Button x:Name="Remove" Content="移除" Style="{StaticResource FlatBtn}" Padding="10,5" Click="RemoveClick"/>
+    <Button x:Name="Clear" Content="清空" Style="{StaticResource FlatBtn}" Padding="10,5" Foreground="{DynamicResource DangerBrush}" Click="ClearClick"/>
+   </StackPanel>
+   <CheckBox x:Name="Plain" Content="仅路径" Click="FormatClick" VerticalAlignment="Center"/>
+  </DockPanel>
+  <Border Grid.Row="3" Background="{DynamicResource CodeBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Padding="10,8" CornerRadius="8">
+   <TextBox x:Name="Preview" IsReadOnly="True" BorderThickness="0" Background="Transparent" FontFamily="Cascadia Mono,Consolas,Microsoft YaHei UI" FontSize="12"
+    Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AllowDrop="False"/>
+  </Border>
+  <TextBlock x:Name="Status" Grid.Row="4" Margin="0,8,0,8" FontSize="11.5" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}"/>
+   <DockPanel Grid.Row="5">
+    <Button x:Name="Copy" DockPanel.Dock="Right" Content="合并复制" Style="{StaticResource PrimaryBtn}" Padding="18,8" Click="CopyClick"/>
+    <Button x:Name="HistoryToggle" HorizontalAlignment="Left" Content="从历史加入" Style="{StaticResource GhostBtn}" Padding="12,7" Click="HistoryClick"/>
+   </DockPanel>
+  </Grid>
+ </Border>
+</Grid>
+</Window>

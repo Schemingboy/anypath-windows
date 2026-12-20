@@ -99,19 +99,35 @@ public static class PathUtil
 
     public static (int Start, int End)? FindLineRangeInFile(string filePath, string snippet, int maxBytes = 2 * 1024 * 1024)
     {
+        var hits = FindLineRanges(filePath, snippet, maxBytes);
+        return hits.Count == 1 ? hits[0] : null;
+    }
+
+    public static List<(int Start, int End)> FindLineRanges(string filePath, string snippet, int maxBytes = 2 * 1024 * 1024)
+    {
         try
         {
-            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath) || new FileInfo(filePath).Length > maxBytes) return null;
+            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath) || new FileInfo(filePath).Length > maxBytes) return [];
             var content = ReadTextWithDetectedEncoding(filePath).Replace("\r\n", "\n").Replace('\r', '\n');
             var needle = (snippet ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Trim('\n');
-            if (string.IsNullOrWhiteSpace(needle)) return null;
+            if (string.IsNullOrWhiteSpace(needle)) return [];
             var pos = content.IndexOf(needle, StringComparison.Ordinal);
             if (pos < 0 && needle.Trim() is { Length: >= 4 } stripped) { pos = content.IndexOf(stripped, StringComparison.Ordinal); needle = stripped; }
-            if (pos < 0) return null;
-            var start = content.AsSpan(0, pos).Count('\n') + 1;
-            return (start, start + needle.AsSpan().Count('\n'));
+            if (pos < 0) return [];
+            List<(int, int)> hits = [];
+            var extra = needle.AsSpan().Count('\n');
+            var line = 1;
+            var previous = 0;
+            while (pos >= 0 && hits.Count < 32)
+            {
+                line += content.AsSpan(previous, pos - previous).Count('\n');
+                if (hits.Count == 0 || hits[^1].Item1 != line) hits.Add((line, line + extra));
+                previous = pos;
+                pos = content.IndexOf(needle, pos + 1, StringComparison.Ordinal);
+            }
+            return hits;
         }
-        catch { return null; }
+        catch { return []; }
     }
 
     public static string ReadTextWithDetectedEncoding(string filePath)
@@ -186,21 +202,26 @@ public static class PathUtil
             for (var n = 1; n < 10_000; n++)
             {
                 var path = Path.Combine(dir, n == 1 ? $"{baseName}.{e}" : $"{baseName}_{n}.{e}");
-                try { using var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read); fs.Write(bytes); PruneCaptureDir(dir); return path; }
-                catch (IOException) when (File.Exists(path)) { }
+                try { using (var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read)) fs.Write(bytes); }
+                catch (IOException) when (File.Exists(path)) { continue; }
+                // Without an NTFS ownership marker the file must never be auto-deleted.
+                try { File.WriteAllBytes(path + Marker, System.Security.Cryptography.SHA256.HashData(bytes)); }
+                catch (Exception ex) { AppPaths.Log("capture marker: " + ex.Message); }
+                return path;
             }
         }
         throw new IOException("无法分配唯一的捕获文件名。");
     }
 
-    public static string SaveCapturedText(string text, string appName, string windowTitle, IReadOnlyList<string>? ctx = null, string? captureDir = null)
+    public static string SaveCapturedText(string text, string appName, string windowTitle, IReadOnlyList<string>? ctx = null, string? captureDir = null, TextCaptureOrigin? origin = null)
     {
         var app = SanitizeMetaField(appName);
         var win = SanitizeMetaField(windowTitle);
-        var header = $"<!-- AnyPath Text | App: {app}{(win.Length == 0 ? "" : $" | Window: {win}")} | Time: {DateTime.Now:yyyy-MM-dd HH:mm:ss} -->\n\n";
+        var originMeta = origin is null ? "" : $" | Method: {SanitizeMetaField(origin.Method)} | Locator: {SanitizeMetaField(origin.Locator)} | Context: {SanitizeMetaField(origin.ContextQuality)}";
+        var header = $"<!-- AnyPath Text | App: {app}{(win.Length == 0 ? "" : $" | Window: {win}")} | Time: {DateTime.Now:yyyy-MM-dd HH:mm:ss}{originMeta} -->\n\n";
         var body = ctx is { Count: > 0 }
-            ? $"## Selected\n\n{text.TrimEnd()}\n\n## Surrounding Context\n\n{string.Join("\n", ctx.Select(l => "- " + l))}\n"
-            : text.TrimEnd() + "\n";
+            ? $"## Selected\n\n{text}\n\n## Surrounding Context\n\n{string.Join("\n", ctx.Select(l => "- " + l))}\n"
+            : text + "\n";
         return WriteCaptureAtomic("text", appName, "md", captureDir, 24, "text", new UTF8Encoding(false).GetBytes(header + body));
     }
 
@@ -210,17 +231,32 @@ public static class PathUtil
     public static string SaveWebCapture(string content, string? label, string? captureDir = null) =>
         WriteCaptureAtomic("web", label, "md", captureDir, 28, "page", new UTF8Encoding(false).GetBytes(content.TrimEnd() + "\n"));
 
-    public static void PruneCaptureDir(string? captureDir = null, int keep = MaxCapturedFiles)
+    private const string Marker = ":AnyPath.sha256";
+
+    internal static bool HasMarker(FileInfo file)
     {
+        try { return !file.Attributes.HasFlag(FileAttributes.ReparsePoint) && new FileInfo(file.FullName + Marker).Length == 32; }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    internal static void DeleteOwned(string path, string root, HashSet<string> live)
+    {
+        if (live.Contains(path) || !IsInsideDirectory(path, root)) return;
         try
         {
-            var dir = captureDir ?? AppPaths.CaptureDir;
-            if (!Directory.Exists(dir)) return;
-            foreach (var f in new DirectoryInfo(dir).EnumerateFiles().OrderByDescending(f => f.LastWriteTimeUtc).Skip(keep))
-                try { f.Delete(); } catch { }
+            if (!Path.GetDirectoryName(path)!.Equals(root, StringComparison.OrdinalIgnoreCase)) return;
+            if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) return;
+            var expected = File.ReadAllBytes(path + Marker);
+            using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Delete);
+            if (System.Security.Cryptography.SHA256.HashData(file).SequenceEqual(expected)) File.Delete(path);
         }
-        catch { }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
+
+    public static void PruneCaptureDir(string? captureDir = null, int keep = MaxCapturedFiles)
+        => HistoryStore.Cleanup(captureDir ?? AppPaths.CaptureDir, [], keep);
 
     public static bool IsInsideDirectory(string path, string directory)
     {
@@ -233,7 +269,7 @@ public static class PathUtil
         catch { return false; }
     }
 
-    public static void WalkFiles(IEnumerable<string> roots, IReadOnlySet<string> skipDirs, int timeoutMs, int maxDirs, Func<string, bool> onFile)
+    public static bool WalkFiles(IEnumerable<string> roots, IReadOnlySet<string> skipDirs, int timeoutMs, int maxDirs, Func<string, bool> onFile)
     {
         var deadline = Environment.TickCount64 + timeoutMs;
         foreach (var root in roots.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase))
@@ -244,11 +280,14 @@ public static class PathUtil
                 try
                 {
                     var dir = q.Dequeue();
-                    foreach (var f in Directory.EnumerateFiles(dir)) if (!onFile(f)) return;
+                    foreach (var f in Directory.EnumerateFiles(dir))
+                        if (Environment.TickCount64 >= deadline || !onFile(f)) return false;
                     foreach (var sub in Directory.EnumerateDirectories(dir)) if (!skipDirs.Contains(Path.GetFileName(sub))) q.Enqueue(sub);
                 }
                 catch { }
             }
+            if (q.Count > 0) return false;
         }
+        return true;
     }
 }

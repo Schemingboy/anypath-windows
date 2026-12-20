@@ -86,6 +86,10 @@ var idxSel = context.IndexOf("[Selected] 消息3：下午三点在会议室A");
 var idxAfter = context.IndexOf("[Text] 消息4：收到，我会带上方案");
 Check(idxBefore >= 0 && idxSel > idxBefore && idxAfter > idxSel, "I20 chronological before < selected < after", string.Join(" | ", context));
 Eq(TextContextExtractor.SliceSurroundingContext(chat, "完全不存在的另一段话").Count, 0, "unmatched context is empty");
+var clippedContext = TextContextExtractor.SliceSurroundingContext(
+    [new UiTextItem("前面的上下文"), new UiTextItem("选中的核心句子"), new UiTextItem("后面的上下文")],
+    "选中的核心句子", 600, 600, 40, 20);
+Check(clippedContext.Contains(TextContextExtractor.ContextTruncationMarker), "I20 truncation marker is explicit", string.Join(" | ", clippedContext));
 
 // === I21: Chat card parsing ===
 var card = ChatFileResolver.ParseFileCard(["产品经理", "架构设计方案.pdf", "2.5M"]);
@@ -110,6 +114,10 @@ var textFile = PathUtil.SaveCapturedText("一段聊天选中文本", "WeChat", "
 var parsedMeta = HistoryStore.ExtractSelectedText(File.ReadAllText(textFile));
 Eq(parsedMeta.AppName, "WeChat", "I7 CE-7a/b app parsed with | and -->");
 Check(parsedMeta.WindowTitle.Contains("产品群") && parsedMeta.Selected == "一段聊天选中文本", "I7 CE-7a/b window & selected intact", parsedMeta.Selected);
+var exactText = "  保留选中文本两端  ";
+var exactFile = PathUtil.SaveCapturedText(exactText, "App", "Win", ["[Context truncated]"], capDir, TextCaptureOrigin.FromClipboard());
+Check(File.ReadAllText(exactFile).Contains($"## Selected\n\n{exactText}\n\n## Surrounding Context", StringComparison.Ordinal), "I7 selected text keeps exact characters");
+Check(File.ReadAllText(exactFile).Contains("Method: clipboard-selection | Locator: unresolved | Context: selected-only", StringComparison.Ordinal), "I7 capture origin states locator limits");
 
 // CE-6b: 8 concurrent capture writes produce 8 distinct files
 var concurrentPaths = new string[8];
@@ -179,6 +187,98 @@ Check(LocalServer.ValidateSecurity("GET", new Dictionary<string, string> { ["Hos
 Check(LocalServer.ValidateSecurity("POST", new Dictionary<string, string> { ["Host"] = "127.0.0.1:17321", ["Origin"] = "https://evil.example" }, 17321) is not null, "I25 evil origin blocked");
 Check(LocalServer.ValidateSecurity("GET", new Dictionary<string, string> { ["Host"] = "127.0.0.1:17321", ["Sec-Fetch-Site"] = "same-origin" }, 17321) is null, "I25 same-origin allowed");
 
+var prefix = new string('x', 2100);
+var left = PathUtil.SaveCapturedText(prefix + "a", "Editor", "A", null, capDir);
+var right = PathUtil.SaveCapturedText(prefix + "b", "Editor", "B", null, capDir);
+Check(HistoryStore.CapturedTextSignature(left) != HistoryStore.CapturedTextSignature(right), "different suffixes survive dedup");
+var manual = Path.Combine(dlDir, "README.pdf");
+File.WriteAllText(manual, "mine");
+Check(ChatFileResolver.FindDownloadedFile(["README.pdf"], 1000000, 1000000, [dlDir]) is null, "reject wrong size exact name");
+PathUtil.PruneCaptureDir(dlDir, 0);
+Check(File.Exists(manual), "preserve personal files");
+var retired = PathUtil.SaveCapturedText("expired", "Test", "A");
+var edited = PathUtil.SaveCapturedText("edited", "Test", "B");
+File.AppendAllText(edited, "personal changes");
+var active = PathUtil.SaveCapturedText("active", "Test", "C");
+HistoryStore.SaveRawRecords([new HistoryRecord { Id = "live", Text = active }]);
+PathUtil.PruneCaptureDir(keep: 0);
+Check(!File.Exists(retired), "remove owned obsolete snapshot on NTFS");
+Check(File.Exists(edited) && File.Exists(active), "preserve edited and referenced snapshots");
+var rev = HistoryStore.Revision;
+Check(HistoryStore.DeleteRecordById("live") && HistoryStore.Revision == rev + 1, "notify deletion");
+Directory.CreateDirectory(AppPaths.ConfigFile);
+Check(!new AppConfig().Save(), "report blocked configuration write");
+Directory.Delete(AppPaths.ConfigFile);
+Check(new AppConfig { MaxHistory = 33 }.Save() && AppConfig.Load().MaxHistory == 33, "persist configuration");
+Check(ChatFileResolver.FindDownloadedFile(["README.pdf"], 4, 4, [dlDir]) == manual, "accept matching attachment");
+var second = Directory.CreateDirectory(Path.Combine(dlDir, "other")).FullName;
+File.WriteAllText(Path.Combine(second, "README.pdf"), "also");
+Check(ChatFileResolver.FindDownloadedFile(["README.pdf"], 4, 4, [dlDir]) is null, "ambiguous attachment must not auto-copy");
+var repeated = Path.Combine(second, "README.md");
+File.WriteAllText(repeated, "common line\nunique line\ncommon line");
+Check(PathUtil.FindLineRangeInFile(repeated, "common line") is null, "no guessed first occurrence");
+var choices = EditorDocumentResolver.ResolveCandidates([repeated], "common line", true);
+Check(choices?.Choices.Count == 2 && choices.Choices.Last().FormattedText.Contains("#L3"), "offer distinct lines");
+var same = Path.Combine(dlDir, "README.md");
+File.WriteAllText(same, "common line\nother");
+Check(EditorDocumentResolver.ResolveCandidates([same, repeated], "unique line", false)?.Result?.FormattedText == repeated+"#L2", "unique selection beats newer file");
+Check(EditorDocumentResolver.ResolveCandidates([same, repeated], "", false)?.Choices.Count == 2, "same name needs choice");
+Check(EditorDocumentResolver.ResolveCandidates([same], "other", false, false)?.Choices.Count == 1, "incomplete search requires confirmation");
+Check(ChatFileResolver.FindCandidates(["README.pdf"], 4, 4, true, [dlDir])?.Choices.Count == 2, "two paths for matching attachments");
+var shelf = new ContextShelf { Active = true };
+Check(shelf.Add("explorer", PathUtil.FormatPaths([same, repeated], true), "") == 2, "split multi-file capture");
+Eq(shelf.Add("explorer", same.ToUpperInvariant(), ""), 0, "ignore duplicate path");
+Eq(shelf.Add("active-document", repeated + "#L2", ""), 1, "preserve line references");
+Eq(shelf.Add("clipboard-file-url", "https://example.org/blog", ""), 1, "accept URL");
+shelf.Move(3,0);
+Check(shelf.Preview(true).StartsWith("https://") && shelf.Preview(false).Contains("## 4. 文档"), "reorder and preview");
+Check(!shelf.Copy(false, _ => false) && shelf.Active, "failed copy stays active");
+string clipboard = "";
+Check(shelf.Copy(false, value => { clipboard = value; return true; }) && clipboard == shelf.Preview(false) && !shelf.Active, "copy preview exactly then pause");
+shelf.Add("explorer", Path.Combine(temp, "missing.pdf"), "");
+Check(!shelf.Copy(true, _ => throw new Exception("unexpected write")), "reject missing material");
+shelf.Remove(4);
+Eq(shelf.Items.Count, 4, "remove invalid item");
+shelf.Clear();
+Check(!shelf.Copy(true, _ => true), "empty shelf cannot copy");
+Eq(shelf.Add("captured-text", otherText, "selected"), 1, "collect selected text");
+Eq(shelf.Add("captured-text", textFile, "selected"), 0, "deduplicate identical selected text");
+HistoryStore.SaveRawRecords(
+[
+    new HistoryRecord { Id = "preview-1", Label = "what is UI design cover photo", Text = PathUtil.SaveWebCapture("[Web Element Path]\nURL: https://figma.com/resource-library/what-is-ui-design/\nTitle: What is UI Design? | Figma\nText: what is UI design cover photo", "Figma"), Source = "web-element", Timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") },
+    new HistoryRecord { Id = "preview-2", Label = "README.md#L2", Text = repeated + "#L2", Source = "active-document", Timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), OriginalPaths = [repeated] },
+    new HistoryRecord { Id = "preview-3", Label = "missing.pdf", Text = Path.Combine(temp, "missing.pdf"), Source = "explorer", Timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), OriginalPaths = [Path.Combine(temp, "missing.pdf")] }
+]);
+ShelfChecks.Run(Check, choices!);
+Check(choices!.Choices[1].Context.Contains("unique line"), "preview neighboring line");
+var retained = PathUtil.SaveCapturedText("keep during collection", "App", "Win");
+shelf.Add("captured-text", retained, "keep");
+HistoryStore.ProtectedPaths = () => shelf.ProtectedPaths;
+PathUtil.PruneCaptureDir(keep: 0);
+Check(File.Exists(retained), "keep collected files after history eviction");
+HistoryStore.ProtectedPaths = null;
+
+
+// === P1: CopySafe denylist, tab title cleanup, left-monitor picker pill, clipboard snapshot ===
+Check(CaptureCoordinator.IsCopySafe(new ForegroundApp { ProcessName = "ChatGPT" }), "P1 ChatGPT copy-safe");
+Check(CaptureCoordinator.IsCopySafe(new ForegroundApp { ProcessName = "Antigravity" }), "P1 Antigravity copy-safe");
+Check(!CaptureCoordinator.IsCopySafe(new ForegroundApp { ProcessName = "WindowsTerminal" }), "P1 terminal never auto-copied");
+Check(!CaptureCoordinator.IsCopySafe(new ForegroundApp { ProcessName = "wezterm-gui" }), "P1 wezterm-gui never auto-copied");
+Check(!CaptureCoordinator.IsCopySafe(new ForegroundApp { ProcessName = "AnyPath", ProcessId = (uint)Environment.ProcessId }), "P1 own process excluded");
+Eq(BrowserCapture.CleanTabTitle("Acoustic Phonetics Studio - 内存用量 - 131 MB - 星愿浏览器"), "Acoustic Phonetics Studio", "P1 strip memory saver + twinkstar suffix");
+Eq(BrowserCapture.CleanTabTitle("Docs - Memory usage - 84.2 MB - Google Chrome"), "Docs", "P1 strip English memory usage suffix");
+var leftBrowser = new AnyPath.Interop.RECT { Left = -1920, Top = 0, Right = 0, Bottom = 1080 };
+var leftEl = new AnyPath.Interop.RECT { Left = -1197, Top = 181, Right = -222, Bottom = 670 };
+var pill = BrowserElementPicker.ComputePillBounds(leftEl, leftBrowser);
+Check(pill.Width > 0 && pill.Left >= leftBrowser.Left + 8 && pill.Right <= leftBrowser.Right - 8, "P1 negative-X monitor pill has positive width inside monitor", $"{pill.Left},{pill.Top},{pill.Width}x{pill.Height}");
+
+var webElFile = PathUtil.SaveWebCapture("[Web Element Path]\nURL: https://figma.com/resource-library/what-is-ui-design/\nTitle: What is UI Design? | Figma\nText: what is UI design cover photo", "What is UI Design?", capDir);
+var webElRes = ResolvedResult.FromCapture(webElFile, "web-element", "what is UI design cover photo");
+Check(!webElRes.Summary.Contains("web_2026"), "P3 Summary excludes internal capture filename", webElRes.Summary);
+var webElEnriched = HistoryStore.EnrichRecord(new HistoryRecord { Id = "w-el", Label = webElRes.Summary, Text = webElFile, Source = "web-element" }, 1);
+Eq(webElEnriched.Title, "what is UI design cover photo", "P3 web-element prioritizes element text over page title");
+Check(webElEnriched.Subtitle.Contains("figma.com") && webElEnriched.Subtitle.Contains("What is UI Design"), "P3 web-element subtitle includes domain and page title", webElEnriched.Subtitle);
+
 // Live LocalServer smoke test (ephemeral port)
 var srvCfg = new AppConfig { BridgePort = 0 };
 using (var srv = new LocalServer(srvCfg, req => new BridgeCaptureResponse { Ok = true, ShortPath = "ok", CardName = "ok.md", ClipboardSet = true }))
@@ -193,6 +293,103 @@ using (var srv = new LocalServer(srvCfg, req => new BridgeCaptureResponse { Ok =
     using var reader = new StreamReader(ns, Encoding.UTF8);
     var respText = await reader.ReadToEndAsync();
     Check(respText.Contains("200 OK") && respText.Contains("anypath-windows"), "live /health 200 OK", respText);
+}
+
+// One URL, two views, one repeated quote. The original node decides what was selected.
+{
+    Check(WebVisual.SingleInSection(3, 6, [1, 4, 8]), "same section visual only");
+    Check(!WebVisual.SingleInSection(3, 6, [1, 4, 6, 8]), "do not guess between two pictures");
+    Check(!WebVisual.SingleInSection(3, 6, [2, 7]), "no adjacent section fallback");
+    var origin = new WebEvidence.Origin(0, 0, 0, "address", "doc");
+    var quote = "  same text  ";
+    List<WebEvidence.Block> blocks = [
+        new("heading", "A"), new("paragraph", quote),
+        new("heading", "B"), new("paragraph", quote, true), new("paragraph", "42/100")];
+    var binding = WebEvidence.Bind(origin, blocks, quote)!;
+    var paired = WebEvidence.Save(quote, "https://example.org/path", "Sample", binding with { Picture = new byte[] { 1, 2, 3 } });
+    var picture = Path.ChangeExtension(paired, ".png");
+    Eq(WebEvidence.Read(paired, "image", false).Text, picture, "paired visual snapshot");
+    Eq(WebEvidence.Read(paired, "image", true).Text, "", "snapshot is not live");
+    File.AppendAllText(picture, "changed");
+    Eq(WebEvidence.Read(paired, "image", false).Text, "", "tampered visual rejected");
+    var path = WebEvidence.Save(quote, "https://example.org/path?q=private#token", "Sample", binding);
+    string body = File.ReadAllText(path);
+    Check(body.EndsWith(quote) && !body.Contains("42/100"), "web selection only");
+    Check(!body.Contains("private") && body.Contains("https://example.org/path"), "web redact query");
+    Eq(WebEvidence.Read(path,"heading",false).Text,"B","duplicate selected heading");
+    Eq(WebEvidence.Read(Path.GetFileName(path),"heading",false).Text,"B","short reference in capture directory");
+    Eq(WebEvidence.Read(path,"after",false).Text,"42/100","web proof on demand");
+    Eq(WebEvidence.Read(path,"before",false).Text,"","web section boundary");
+    Eq(WebEvidence.Read(path,"row",false).Text,"","web missing row");
+    Eq(WebEvidence.Resolve(binding,"heading","card",true,null).Text,"","closed browser");
+    blocks.Insert(0,new("paragraph","intro"));
+    var moved = WebEvidence.Resolve(binding,"paragraph","card",true,blocks);
+    Check(moved.Status.Contains("重新定位") && moved.Block == 5, "web move");
+    blocks[^1] = new("paragraph","other basis");
+    Eq(WebEvidence.Resolve(binding,"after","card",true,blocks).Text,"","do not replace missing evidence");
+    blocks.RemoveAt(4);
+    Eq(WebEvidence.Resolve(binding,"heading","card",true,blocks).Text,"","never bind surviving quote to another product");
+    blocks.Add(new("paragraph",quote));
+    blocks.Add(new("paragraph",quote));
+    Eq(WebEvidence.Resolve(binding,"paragraph","card",true,blocks).Text,"","new ambiguous pair");
+    Check(WebEvidence.Bind(origin,blocks,quote)==null, "missing UIA selection");
+    var row = WebEvidence.Bind(origin,[new("row","blue | 27",true),new("row","red | 31")],"27")!;
+    Eq(WebEvidence.Resolve(row,"row","card",false,null).Text,"blue | 27","selected row only");
+    var longQuote = new string('文', 1500);
+    var raw = WebEvidence.Save(longQuote, "", "Sample", null);
+    Check(File.ReadAllText(raw).EndsWith(longQuote) && !File.ReadAllText(raw).Contains("--web"),"long unverified excerpt");
+    File.AppendAllText(path, "!");
+    Eq(WebEvidence.Read(path,"heading",false).Text,"","modified web card");
+}
+
+// Verify exact editor coordinates against actual local files, including edits and duplicate matches.
+{
+    var folder = Path.Combine(testRoot, "evidence");
+    Directory.CreateDirectory(folder);
+    var notePath = Path.Combine(folder, "a.md");
+    var protectedVault = Path.Combine(folder, "Example-私密");
+    Directory.CreateDirectory(protectedVault);
+    var protectedNote = Path.Combine(protectedVault, "a.md");
+    File.WriteAllText(protectedNote, "Synthetic");
+    bool blocked = false;
+    try { NoteEvidence.Save("Synthetic", protectedNote, 0, 0, Fingerprint("Synthetic")); }
+    catch (UnauthorizedAccessException) { blocked = true; }
+    Check(blocked, "private vault suffix protected");
+    var legacy = System.Text.Json.JsonSerializer.Deserialize<AppConfig>("""{"hotkey_spec":"alt+4","history_hotkey_spec":"alt+e","shelf_hotkey_spec":"alt+3"}""")!;
+    legacy.Normalize();
+    Eq(legacy.Shortcut.Spec, "alt+4", "upgrade keeps capture hotkey");
+    Eq(legacy.ThemeMode, "system", "upgrade follows system by default");
+    var original = "# First\n\n  token  \n\n# Second\n\n  token  \n\n42 of 50.";
+    static string Fingerprint(string s) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(s)));
+    File.WriteAllText(notePath,original.Replace("\n","\r\n"));
+    var noteCard = NoteEvidence.Save("  token  ",notePath,original.LastIndexOf("  token  ",StringComparison.Ordinal),6,Fingerprint(original));
+    Eq(HistoryStore.ExtractSelectedText(File.ReadAllText(noteCard)).Selected,"  token  ","note whitespace");
+    Eq(NoteEvidence.Read(noteCard,"heading").Text,"# Second","exact duplicate location");
+    Eq(NoteEvidence.Read(noteCard,"paragraph").FirstLine,7,"note line");
+    Eq(NoteEvidence.Read(noteCard,"after").Text,"42 of 50.","next in section");
+    Eq(NoteEvidence.Read(noteCard,"before").Text,"","stop at boundary");
+    File.WriteAllText(notePath,"# First\n\n  token  ");
+    Eq(NoteEvidence.Read(noteCard,"heading").Text,"","never move onto surviving duplicate");
+    var unique = "# Proof\n\nUnique\n\nBasis";
+    File.WriteAllText(notePath,unique);
+    var u = NoteEvidence.Save("Unique",notePath,9,2,Fingerprint(unique));
+    File.WriteAllText(notePath,"Intro\n\n"+unique);
+    Eq(NoteEvidence.Read(u,"after").FirstLine,7,"unique paragraph after edit");
+    Check(NoteEvidence.Read(u,"heading").Status.Contains("改动"),"edited flag");
+    File.WriteAllText(notePath,unique.Replace("Basis",""));
+    Eq(NoteEvidence.Read(u,"after").Text,"","deleted evidence");
+    File.WriteAllText(notePath,"---\nsensitive: true\n---\n"+unique);
+    Eq(NoteEvidence.Read(u,"heading").Text,"","sensitive on reread");
+    File.Move(notePath,notePath+".moved");
+    Eq(NoteEvidence.Read(u,"heading").Text,"","moved file");
+    Eq(HistoryStore.ExtractSelectedText(File.ReadAllText(u)).Selected,"Unique","excerpt survives move");
+    var lost = NoteEvidence.Save("Missing",notePath,0,0,"");
+    Check(File.ReadAllText(lost).EndsWith("Missing") && !File.ReadAllText(lost).Contains("--note"),"missing at capture");
+    File.WriteAllText(notePath,unique);
+    var pending = NoteEvidence.Save("New",notePath,9,2,"unsaved");
+    Check(!File.ReadAllText(pending).Contains("--note"),"unsaved edit unverified");
+    File.AppendAllText(u,"!");
+    Eq(NoteEvidence.Read(u,"paragraph").Text,"","modified quote card");
 }
 
 try { Directory.Delete(testRoot, true); } catch { }

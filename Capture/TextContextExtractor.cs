@@ -8,6 +8,7 @@ public sealed record UiTextItem(string Text, string Role = "Text", int BlockId =
 
 public static class TextContextExtractor
 {
+    public const string ContextTruncationMarker = "[Context truncated]";
     private static readonly HashSet<string> SkipRoles = ["Button", "PopUpButton", "MenuButton", "CheckBox", "RadioButton", "MenuItem", "MenuBar", "Menu", "ToolBar", "Tab", "TabItem", "ScrollBar", "Image", "Splitter", "ListMarker", "ProgressBar"];
     private static readonly Regex MetaRe = new(@"^(?:\d{4}[/-]\d{1,2}[/-]\d{1,2}(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?|\d{1,2}[/-]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?|\d{1,2}:\d{2}(?::\d{2})?|just now|\d+\s*[smhdw]\s+ago|yesterday|today|刚刚|\d+分钟前|\d+小时前|You said|Agent said|Thought for .+|Thinking.*)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex FileRe = new(@"^(?:[^\n]{1,160}\.(?:mp4|mov|mkv|avi|webm|mp3|wav|m4a|flac|png|jpe?g|gif|webp|pdf|md|txt|py|js|ts|tsx|jsx|json|zip|docx?|xlsx?|pptx?|cs|ps1|html?)|\d+(?:\.\d+)?\s*(?:B|KB|MB|GB|TB)(?:\s*(?:已发送|已接收|已下载|sent|received))?|\d+\s+files?\s+changed)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -196,12 +197,17 @@ public static class TextContextExtractor
         for (var i = hitStart; i <= hitEnd; i++) selSpan = JoinPieces(selSpan, deduped[i].Text);
         if (selSpan.Length > 2000) selSpan = PathUtil.SafeSlice(selSpan, 1997) + "...";
 
-        var result = new List<string>(); var total = 0;
+        var result = new List<string>(); var total = 0; var truncated = false;
         foreach (var entry in GroupTaggedItems(before).Select(r => $"[{r.Tag}] {r.Text}").Append($"[Selected] {selSpan}").Concat(GroupTaggedItems(after).Select(r => $"[{r.Tag}] {r.Text}")))
         {
-            if (!entry.StartsWith("[Selected]", StringComparison.Ordinal) && total + entry.Length > maxTotalChars && result.Count > 0) continue;
+            if (!entry.StartsWith("[Selected]", StringComparison.Ordinal) && total + entry.Length > maxTotalChars && result.Count > 0)
+            {
+                truncated = true;
+                continue;
+            }
             result.Add(entry); total += entry.Length;
         }
+        if (truncated) result.Add(ContextTruncationMarker);
         return result;
     }
 }

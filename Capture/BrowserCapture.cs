@@ -46,10 +46,11 @@ public static class BrowserCapture
         ["librewolf"] = new("LibreWolf"), ["zen"] = new("Zen")
     };
     private static readonly Regex SchemelessUrlRe = new(@"^(?:localhost(?::\d+)?|127\.0\.0\.1(?::\d+)?|(?:[a-z0-9-]+\.)+[a-z]{2,})(?:[:/?#]\S*)?$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex TabMemorySuffixRe = new(@"\s*[-—–]\s*(?:内存用量|Memory usage)\s*[-—–]\s*[\d.,]+\s*(?:KB|MB|GB|B)\b.*$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly string[] Restricted = ["edge://", "chrome://", "brave://", "vivaldi://", "opera://", "about:", "chrome-extension://"];
-    private static readonly string[] Suffixes = [" - Microsoft Edge", " - Google Chrome", " - Brave", " - Vivaldi", " - Opera", " - Firefox"];
+    private static readonly string[] Suffixes = [" - Microsoft Edge", " - Google Chrome", " - Brave", " - Vivaldi", " - Opera", " - Firefox", "- 星愿浏览器", " - 星愿浏览器"];
 
-    public static event Action<ResolvedResult>? CaptureCompleted;
+    public static event Action<ResolvedResult, string>? CaptureCompleted;
     private static BrowserElementPicker? _activePicker;
     public static bool IsPickerActive => _activePicker?.IsActive == true;
     public static void RequestPageCapture() => _activePicker?.RequestPageCapture();
@@ -57,34 +58,43 @@ public static class BrowserCapture
 
     public static CaptureResult Capture(ForegroundApp app, BrowserInfo browser, AppConfig config, IntPtr owner)
     {
+        ClipboardService.ClipboardSnapshot? snap = null;
         try
         {
-            var win = UiAutomationUtil.FromHandle(app.Hwnd);
+            var win = UiAutomationUtil.WithTimeout(() => UiAutomationUtil.FromHandle(app.Hwnd), 450, null);
             if (win is null) return CaptureResult.Fail("无法读取浏览器窗口。");
+            snap = ClipboardService.CaptureSnapshot();
+            // Ctrl+L can destroy a transient selection. Copy before any address-bar fallback.
+            var sel = GetSelectedText(win, app.Hwnd, out var fresh);
+            if (sel.Text.Length > 0)
+            {
+                var address = UiAutomationUtil.WithTimeout(() => UiAutomationUtil.GetValue(sel.Container), 250, "");
+                return new CaptureResult { Result = SaveSelection(address, CleanTabTitle(app.Title), sel, app), ClipboardBefore = snap };
+            }
+            if (NativeMethods.GetForegroundWindow() != app.Hwnd)
+                return new CaptureResult { Error = "浏览器已切换，请重新选择。", ClipboardBefore = snap };
             var (url, title) = GetUrlAndTitle(win, app);
-            if (string.IsNullOrWhiteSpace(url)) return CaptureResult.Fail("无法读取当前标签页链接。");
-
-            var sel = GetSelectedText(win);
-            if (sel.Text.Length > 0) return CaptureResult.Success(SaveSelection(url, title, sel, app));
-            if (TryClipboardMedia(app, url, title, config.QuotePathsWithSpaces) is { } media) return CaptureResult.Success(media);
+            if (string.IsNullOrWhiteSpace(url)) return new CaptureResult { Error = "无法读取当前标签页链接。", ClipboardBefore = snap };
+            if (fresh && TryClipboardMedia(app, url, title, config.QuotePathsWithSpaces) is { } media) return new CaptureResult { Result = media, ClipboardBefore = snap };
 
             if (config.EnableBrowserPicker && !Restricted.Any(p => url.StartsWith(p, StringComparison.OrdinalIgnoreCase)) && Application.Current is not null)
             {
+                ClipboardService.RestoreSnapshot(snap);
                 Application.Current.Dispatcher.BeginInvoke(() => StartPicker(app, win, browser, url, title, config.HotkeyLabel, owner));
                 return CaptureResult.PickerStarted();
             }
-            return CaptureResult.Success(SavePage(url, title));
+            return new CaptureResult { Result = SavePage(url, title), ClipboardBefore = snap };
         }
-        catch (Exception ex) { AppPaths.Log($"browser capture: {ex.Message}"); return CaptureResult.Fail("网页捕获失败：" + ex.Message); }
+        catch (Exception ex) { AppPaths.Log($"browser capture: {ex.Message}"); return new CaptureResult { Error = "网页捕获失败：" + ex.Message, ClipboardBefore = snap }; }
     }
 
     private static void StartPicker(ForegroundApp app, AutomationElement win, BrowserInfo browser, string url, string title, string hk, IntPtr owner)
     {
         _activePicker?.Close();
         var p = _activePicker = new BrowserElementPicker(app, win, browser, url, title, hk);
-        p.ElementCaptured += info => { _activePicker = null; p.Close(); CaptureCompleted?.Invoke(SaveElement(info)); };
+        p.ElementCaptured += info => { _activePicker = null; p.Close(); CaptureCompleted?.Invoke(SaveElement(info), ""); };
         p.Cancelled += () => { _activePicker = null; p.Close(); };
-        p.PageCaptureRequested += () => { _activePicker = null; p.Close(); CaptureCompleted?.Invoke(SavePage(url, title)); };
+        p.PageCaptureRequested += reason => { _activePicker = null; p.Close(); CaptureCompleted?.Invoke(SavePage(url, title), reason); };
         p.Start(owner);
     }
 
@@ -121,17 +131,23 @@ public static class BrowserCapture
         t.StartsWith("chrome://", StringComparison.OrdinalIgnoreCase) || t.StartsWith("about:", StringComparison.OrdinalIgnoreCase) ||
         Regex.IsMatch(t, @"^[a-zA-Z]:[\\/]");
 
+    public static string CleanTabTitle(string raw)
+    {
+        var t = (raw ?? "").Trim();
+        if (t.Length == 0) return "";
+        t = TabMemorySuffixRe.Replace(t, "").Trim();
+        foreach (var s in Suffixes)
+            if (t.EndsWith(s, StringComparison.OrdinalIgnoreCase)) { t = t[..^s.Length].Trim(); break; }
+        return t;
+    }
+
     public static (string Url, string Title) GetUrlAndTitle(AutomationElement win, ForegroundApp app)
     {
         var url = ReadAddressBar(win);
         if (url.Length == 0) url = ReadUrlViaKeyboard();
-        var title = ReadSelectedTabTitle(win);
-        if (title.Length == 0) title = UiAutomationUtil.Name(UiAutomationUtil.FindDocument(win));
-        if (title.Length == 0)
-        {
-            title = app.Title.Trim();
-            foreach (var s in Suffixes) if (title.EndsWith(s, StringComparison.OrdinalIgnoreCase)) { title = title[..^s.Length].Trim(); break; }
-        }
+        var title = CleanTabTitle(ReadSelectedTabTitle(win));
+        if (title.Length == 0) title = CleanTabTitle(UiAutomationUtil.Name(UiAutomationUtil.FindDocument(win)));
+        if (title.Length == 0) title = CleanTabTitle(app.Title);
         return (url.Trim(), title.Trim());
     }
 
@@ -173,22 +189,22 @@ public static class BrowserCapture
         return "";
     }
 
-    private static UiAutomationUtil.SelectionInfo GetSelectedText(AutomationElement win)
+    internal static UiAutomationUtil.SelectionInfo GetSelectedText(AutomationElement win, IntPtr hwnd, out bool fresh)
     {
         var doc = UiAutomationUtil.FindDocument(win);
-        var fallback = ClipboardService.ReadText().Trim();
+        fresh = false;
+        if (NativeMethods.GetForegroundWindow() != hwnd) return new();
         var seq = ClipboardService.Sequence;
         NativeMethods.SendCtrl(NativeMethods.VK_C);
         for (var i = 0; i < 16; i++)
         {
             Thread.Sleep(15);
             if (ClipboardService.Sequence == seq) continue;
-            var t = ClipboardService.ReadText().Trim();
-            return t.Length > 0 ? new() { Text = t, Container = doc } : new();
+            fresh = true;
+            var t = ClipboardService.ReadText();
+            return !string.IsNullOrWhiteSpace(t) ? new() { Text = t, Container = doc } : new();
         }
-        return fallback.Length is > 0 and < 12_000 && fallback != ClipboardService.LastPlainText &&
-               !LooksLikeUrl(fallback) && !PathUtil.IsAbsolutePathLike(fallback)
-            ? new() { Text = fallback, Container = doc } : new();
+        return new();
     }
 
     private static ResolvedResult? TryClipboardMedia(ForegroundApp app, string url, string title, bool quoteSpaces)
@@ -207,21 +223,21 @@ public static class BrowserCapture
             ? ResolvedResult.FromCapture(PathUtil.SaveCapturedImageBytes(png, "png", app.ProcessName), "captured-image", "") : null;
     }
 
-    private static ResolvedResult SaveSelection(string url, string title, UiAutomationUtil.SelectionInfo sel, ForegroundApp app)
+    internal static ResolvedResult SaveSelection(string url, string title, UiAutomationUtil.SelectionInfo sel, ForegroundApp app, bool includeImage = false)
     {
-        var ctx = UiAutomationUtil.WithTimeout(() => TextContextExtractor.Extract((int)app.ProcessId, sel.Text, 0.45), 650, new List<string>());
-        var sb = new StringBuilder().AppendLine("[Web Highlight Path]").AppendLine($"URL: {BuildTextFragmentUrl(url, sel.Text)}");
-        if (!string.IsNullOrWhiteSpace(title)) sb.AppendLine($"Title: {title}");
-        if (sel.Container is not null)
-            foreach (var (k, v) in new[] { ("Selector", UiAutomationUtil.BuildSelector(sel.Container)), ("XPath", UiAutomationUtil.BuildApproximateXPath(sel.Container)), ("Locator", UiAutomationUtil.BuildLocator(sel.Container)) })
-                if (v.Length > 0) sb.AppendLine($"{k}: {v}");
-        sb.AppendLine($"Text: {PathUtil.Shorten(sel.Text, 400)}");
-        if (ctx.Count > 0) { sb.AppendLine().AppendLine("## Surrounding Context"); foreach (var r in ctx) sb.AppendLine($"- {r}"); }
-        return ResolvedResult.FromCapture(PathUtil.SaveWebCapture(sb.ToString(), title), "web-selection", sel.Text, 30);
+        var html = ClipboardService.ReadHtml();
+        var source = Regex.Match(html[..Math.Min(2048, html.Length)], @"(?im)^SourceURL:([^\r\n]+)").Groups[1].Value.Trim();
+
+        var binding = WebSelectionReader.Capture(app, sel.Container, sel.Text, source, includeImage);
+        var card = WebEvidence.Save(sel.Text, binding == null ? url : source, title, binding);
+        return ResolvedResult.FromCapture(card, "web-selection", sel.Text, 30);
     }
 
-    public static ResolvedResult SaveElement(WebElementInfo info) =>
-        ResolvedResult.FromCapture(PathUtil.SaveWebCapture(info.ToMarkdown(), PathUtil.FirstNonEmpty(info.Title, info.Name)), "web-element", PathUtil.FirstNonEmpty(info.Title, info.Name));
+    public static ResolvedResult SaveElement(WebElementInfo info)
+    {
+        var label = PathUtil.FirstNonEmpty(info.Name, info.Text, info.Title);
+        return ResolvedResult.FromCapture(PathUtil.SaveWebCapture(info.ToMarkdown(), PathUtil.FirstNonEmpty(info.Title, info.Name)), "web-element", label, 36);
+    }
 
     public static ResolvedResult SavePage(string url, string title) =>
         ResolvedResult.FromCapture(PathUtil.SaveWebCapture($"[Web Page]\nURL: {url}{(string.IsNullOrWhiteSpace(title) ? "" : $"\nTitle: {title}")}", title), "web-page", title);

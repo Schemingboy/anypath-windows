@@ -8,6 +8,7 @@ public sealed class ResolvedResult
     public string Source { get; init; } = "file";
     public string FormattedText { get; init; } = "";
     public string DisplayLabel { get; init; } = "";
+    public string Context { get; init; } = "";
     public List<string> CardPaths { get; init; } = [];
     public List<string> OriginalPaths { get; init; } = [];
 
@@ -22,18 +23,26 @@ public sealed class ResolvedResult
         CardPaths = paths, OriginalPaths = paths
     };
 
-    public static ResolvedResult FromCapture(string savedPath, string source, string label, int maxLabel = 24) => new()
+    public static ResolvedResult FromCapture(string savedPath, string source, string label, int maxLabel = 36) => new()
     {
         Paths = [savedPath], Source = source, FormattedText = savedPath,
         DisplayLabel = string.IsNullOrWhiteSpace(label)
             ? Path.GetFileName(savedPath)
-            : $"{PathUtil.Shorten(label, maxLabel)} ({Path.GetFileName(savedPath)})",
+            : PathUtil.Shorten(label, maxLabel),
         CardPaths = [savedPath], OriginalPaths = [savedPath]
     };
 }
 
 public sealed class CaptureResult
 {
+    public List<ResolvedResult> Choices { get; init; } = [];
+    public string Evidence { get; init; } = "";
+    public ClipboardService.ClipboardSnapshot? ClipboardBefore { get; set; }
+    public IntPtr SourceHwnd { get; set; }
+    public static CaptureResult Decide(List<ResolvedResult> options, string evidence, bool confirm = false)
+        => options.Count == 1 && !confirm
+            ? new() { Result = options[0], Evidence = evidence }
+            : new() { Choices = options, Evidence = evidence };
     public ResolvedResult? Result { get; init; }
     public bool StartedPicker { get; init; }
     public string? Error { get; init; }

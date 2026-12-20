@@ -3,21 +3,26 @@
 !include "LogicLib.nsh"
 
 !define APP_NAME "AnyPath"
-!define APP_VERSION "1.1.0"
+!ifndef APP_VERSION
+!error "Run installer/package.ps1"
+!endif
 !define APP_PUBLISHER "Schemingboy"
 !define APP_EXE "AnyPath.exe"
-!define APP_DIR "..\dist\AnyPath-Framework"
+!ifndef APP_DIR
+!error "Missing APP_DIR"
+!endif
 !define APP_ICON "..\Assets\anypath.ico"
 !define RUNTIME_INSTALLER "payload\windowsdesktop-runtime-8.0.28-win-x64.exe"
 
 Name "${APP_NAME}"
-OutFile "AnyPath-Setup-${APP_VERSION}.exe"
+OutFile "${OUTPUT_FILE}"
 InstallDir "$PROGRAMFILES64\AnyPath"
 InstallDirRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AnyPath" "InstallLocation"
 RequestExecutionLevel admin
 BrandingText "AnyPath for Windows · ${APP_PUBLISHER}"
-VIProductVersion "1.1.0.0"
+VIProductVersion "${APP_VERSION}.0"
 VIAddVersionKey "ProductName" "${APP_NAME}"
+VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 Schemingboy. Based on AnyPath by m1kasaz."
 VIAddVersionKey "CompanyName" "${APP_PUBLISHER}"
 VIAddVersionKey "FileDescription" "AnyPath Windows installer"
 VIAddVersionKey "FileVersion" "${APP_VERSION}"
@@ -43,7 +48,12 @@ Section "AnyPath" SEC01
   SetShellVarContext all
   SetRegView 64
   SetOutPath "$INSTDIR"
-  File /r "${APP_DIR}\*.*"
+  File "${APP_DIR}\AnyPath.exe"
+  File "${APP_DIR}\AnyPath.dll"
+  File "${APP_DIR}\AnyPath.deps.json"
+  File "${APP_DIR}\AnyPath.runtimeconfig.json"
+  File "${APP_DIR}\LICENSE"
+  File "${APP_DIR}\THIRD_PARTY_NOTICES.md"
 
   ; .NET 8 Desktop Runtime is required for the reliable UI Automation client.
   ; The runtime installer is idempotent; running it when already installed is quick.
@@ -80,10 +90,12 @@ Section "Uninstall"
   RMDir "$SMPROGRAMS\AnyPath"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "AnyPath"
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AnyPath"
-  RMDir /r "$INSTDIR"
-
-  MessageBox MB_YESNO|MB_ICONQUESTION "是否同时删除 AnyPath 的配置、历史与捕获文件？选择“否”可保留个人数据。" IDNO skip_userdata
-  RMDir /r "$APPDATA\AnyPath"
-  RMDir /r "$LOCALAPPDATA\AnyPath"
-  skip_userdata:
+  Delete "$INSTDIR\AnyPath.exe"
+  Delete "$INSTDIR\AnyPath.dll"
+  Delete "$INSTDIR\AnyPath.deps.json"
+  Delete "$INSTDIR\AnyPath.runtimeconfig.json"
+  Delete "$INSTDIR\LICENSE"
+  Delete "$INSTDIR\THIRD_PARTY_NOTICES.md"
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR"
 SectionEnd

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IO;
 using System.Windows.Automation;
 using AnyPath.Core;
@@ -8,9 +9,8 @@ namespace AnyPath.Capture;
 
 public sealed class CaptureCoordinator : IDisposable
 {
-    private static readonly HashSet<string> TerminalApps = new(StringComparer.OrdinalIgnoreCase) { "windowsterminal", "conhost", "cmd", "powershell", "pwsh", "mintty", "wezterm", "alacritty", "kitty", "tabby", "hyper" };
-    private static readonly HashSet<string> CopySafeApps = new(StringComparer.OrdinalIgnoreCase) { "code", "code - insiders", "cursor", "windsurf", "vscodium", "notepad", "notepad++", "sublime_text", "obsidian", "typora", "winword", "excel", "powerpnt", "acrord32", "acrobat", "foxitpdfreader", "foxitreader", "wechat", "weixin", "wechatappex", "qq", "qqnt", "tim", "feishu", "lark", "slack", "discord", "telegram", "telegramdesktop", "chrome", "msedge", "firefox", "brave", "vivaldi", "opera", "arc", "twinkstar", "notion", "winmerge", "everything", "explorer" };
-    private static readonly HashSet<string> ElectronApps = new(StringComparer.OrdinalIgnoreCase) { "code", "code - insiders", "cursor", "windsurf", "vscodium", "obsidian", "typora", "slack", "discord", "notion", "feishu", "lark", "telegram", "telegramdesktop", "claude", "chatgpt" };
+    private static readonly HashSet<string> TerminalApps = new(StringComparer.OrdinalIgnoreCase) { "windowsterminal", "wt", "conhost", "cmd", "powershell", "pwsh", "mintty", "wezterm", "wezterm-gui", "alacritty", "kitty", "tabby", "hyper" };
+    private static readonly HashSet<string> ElectronApps = new(StringComparer.OrdinalIgnoreCase) { "code", "code - insiders", "cursor", "windsurf", "vscodium", "antigravity", "obsidian", "typora", "slack", "discord", "notion", "feishu", "lark", "telegram", "telegramdesktop", "claude", "chatgpt" };
     private static readonly HashSet<string> ChatApps = new(StringComparer.OrdinalIgnoreCase) { "wechat", "weixin", "wechatappex", "qq", "qqnt", "tim" };
 
     private readonly AppConfig _config;
@@ -42,64 +42,83 @@ public sealed class CaptureCoordinator : IDisposable
 
     private CaptureResult CaptureCore()
     {
+        var sw = Stopwatch.StartNew();
         var app = ForegroundApp.Get();
         if (app is null) return CaptureResult.Fail("没有可用的前台窗口。");
-        AppPaths.Log($"fg: pid={app.ProcessId} proc={app.ProcessName} class={app.ClassName} title={app.Title}");
+        AppPaths.Log($"fg: pid={app.ProcessId} proc={app.ProcessName} class={app.ClassName}");
         if (app.IsOwnProcess) return CaptureResult.Fail("AnyPath 不能捕获自己的窗口。");
-        if (BrowserCapture.Identify(app) is { } browser) return BrowserCapture.Capture(app, browser, _config, app.Hwnd);
-        if (app.IsExplorer && ExplorerCapture.Capture(app, _config.QuotePathsWithSpaces) is { } exp) return CaptureResult.Success(exp);
+
+        CaptureResult Tag(CaptureResult r, string stage, ClipboardService.ClipboardSnapshot? snap = null)
+        {
+            r.ClipboardBefore ??= snap;
+            r.SourceHwnd = app.Hwnd;
+            var outcome = r.StartedPicker ? "picker" : r.Choices.Count > 0 ? $"choices({r.Choices.Count})" : r.Result is not null ? r.Result.Source : "fail";
+            AppPaths.Log($"capture-done: outcome={outcome} stage={stage} ms={sw.ElapsedMilliseconds} proc={app.ProcessName}");
+            return r;
+        }
+
+        if (ObsidianCapture.TryCapture(app, _config.QuotePathsWithSpaces) is { } note) return Tag(note, "obsidian");
+        if (BrowserCapture.Identify(app) is { } browser) return Tag(BrowserCapture.Capture(app, browser, _config, app.Hwnd), "browser");
+        if (app.IsExplorer && ExplorerCapture.Capture(app, _config.QuotePathsWithSpaces) is { } exp) return Tag(CaptureResult.Success(exp), "explorer");
 
         var skipUia = ElectronApps.Contains(app.ProcessName) || app.ClassName.Contains("Chrome_WidgetWin", StringComparison.OrdinalIgnoreCase);
         var selection = GetTerminalSelection(app, skipUia ? null : UiAutomationUtil.FromHandle(app.Hwnd));
         var hasFreshUia = selection is { Text.Length: > 0 };
-        var docPath = EditorDocumentResolver.FindDocumentPath(app, selection?.Text, selection?.Container);
+        bool fresh = false;
+        ClipboardService.ClipboardSnapshot? snapshot = null;
 
         if (!hasFreshUia && IsCopySafe(app))
         {
-            var seq = ClipboardService.Sequence;
-            var fresh = SendCopyAndWait(seq);
+            if (NativeMethods.GetForegroundWindow() != app.Hwnd) return Tag(CaptureResult.Fail("前台窗口已切换。"), "copy-focus");
+            snapshot = ClipboardService.CaptureSnapshot();
+            var seq = snapshot.Sequence;
+            fresh = SendCopyAndWait(seq, app.Hwnd);
+            if (NativeMethods.GetForegroundWindow() != app.Hwnd) return Tag(CaptureResult.Fail("前台窗口已切换。"), "copy-focus", snapshot);
+            if (fresh && app.ProcessName.Equals("Obsidian", StringComparison.OrdinalIgnoreCase) && ClipboardService.ReadText() is { Length: > 0 } raw)
+                return Tag(CaptureResult.Success(ResolvedResult.FromCapture(NoteEvidence.Save(raw, null, 0, 0, null), "captured-text", raw)), "obsidian-excerpt", snapshot);
             var text = ClipboardService.ReadText().Trim();
-            if ((fresh || docPath is not null) && text.Length > 0 && text != ClipboardService.LastPlainText && !LooksLikeAnyPathOutput(text))
+            if (fresh && text.Length > 0 && text != ClipboardService.LastPlainText && !LooksLikeAnyPathOutput(text))
                 selection = new UiAutomationUtil.SelectionInfo { Text = text };
         }
 
-        var plain = ClipboardService.ReadText().Trim();
+        var useClipboard = fresh;
+        var plain = useClipboard ? ClipboardService.ReadText().Trim() : "";
         if (plain == ClipboardService.LastPlainText) plain = "";
-        if (!hasFreshUia)
+        if (!hasFreshUia && useClipboard)
         {
             var drop = ClipboardService.ReadFileDropList();
-            if (drop.Count > 0) return CaptureResult.Success(ResolvedResult.FromPaths(drop, "clipboard-file", _config.QuotePathsWithSpaces));
+            if (drop.Count > 0) return Tag(CaptureResult.Success(ResolvedResult.FromPaths(drop, "clipboard-file", _config.QuotePathsWithSpaces)), "clipboard-file", snapshot);
             var html = ClipboardService.ReadHtml();
             var htmlFiles = PathUtil.ExtractExistingFileUrisFromHtml(html);
-            if (htmlFiles.Count > 0) return CaptureResult.Success(ResolvedResult.FromPaths(htmlFiles, "clipboard-media-path", _config.QuotePathsWithSpaces));
+            if (htmlFiles.Count > 0) return Tag(CaptureResult.Success(ResolvedResult.FromPaths(htmlFiles, "clipboard-media-path", _config.QuotePathsWithSpaces)), "clipboard-media", snapshot);
             if (!(plain.Length >= 12 && html.Length > 0) && ClipboardService.HasImage() && ClipboardService.ReadImagePng() is { } png)
-                return CaptureResult.Success(ResolvedResult.FromCapture(PathUtil.SaveCapturedImageBytes(png, "png", app.ProcessName), "captured-image", ""));
+                return Tag(CaptureResult.Success(ResolvedResult.FromCapture(PathUtil.SaveCapturedImageBytes(png, "png", app.ProcessName), "captured-image", "")), "clipboard-image", snapshot);
         }
 
         var selectedText = selection?.Text ?? "";
-        if (docPath is not null && File.Exists(docPath))
-        {
-            var snippet = selectedText.Length > 0 ? selectedText : (selection?.CaretLine ?? "");
-            var range = snippet.Length > 0 ? PathUtil.FindLineRangeInFile(docPath, snippet) : null;
-            var refPath = PathUtil.FormatFileWithLines(docPath, range);
-            var anchor = range is null ? "" : (range.Value.Start == range.Value.End ? $"#L{range.Value.Start}" : $"#L{range.Value.Start}-L{range.Value.End}");
-            return CaptureResult.Success(new ResolvedResult { Paths = [refPath], Source = "active-document", FormattedText = refPath, DisplayLabel = Path.GetFileName(docPath) + anchor, CardPaths = [docPath], OriginalPaths = [docPath] });
-        }
+        if (!hasFreshUia && EditorDocumentResolver.Resolve(app, selectedText, _config.QuotePathsWithSpaces) is { } document)
+            return Tag(document, "editor", snapshot);
 
         if (!hasFreshUia && PathUtil.IsDirectPathOrUrlLines(plain) is { } direct)
-            return CaptureResult.Success(ResolvedResult.FromPaths(direct, "clipboard-file-url", _config.QuotePathsWithSpaces));
-        if (ChatApps.Contains(app.ProcessName) && ChatFileResolver.TryCaptureHovered(app, _config.QuotePathsWithSpaces) is { } chat)
-            return CaptureResult.Success(chat);
-        if ((MediaResolver.IsMediaPlayer(app) || ChatApps.Contains(app.ProcessName)) && MediaResolver.Capture(app, _config.QuotePathsWithSpaces) is { } media)
-            return CaptureResult.Success(media);
+            return Tag(CaptureResult.Success(ResolvedResult.FromPaths(direct, "clipboard-file-url", _config.QuotePathsWithSpaces)), "direct-path", snapshot);
+        if (selectedText.Length == 0 && ChatApps.Contains(app.ProcessName) && ChatFileResolver.TryCaptureHovered(app, _config.QuotePathsWithSpaces) is { } chat)
+            return Tag(chat, "chat-file", snapshot);
+        if (selectedText.Length == 0 && (MediaResolver.IsMediaPlayer(app) || ChatApps.Contains(app.ProcessName)) && MediaResolver.Capture(app, _config.QuotePathsWithSpaces) is { } media)
+            return Tag(media, "media", snapshot);
 
         var payload = selectedText.Length > 0 ? selectedText : (!LooksLikeAnyPathOutput(plain) ? plain : "");
         if (payload.Length > 0)
         {
-            var ctx = UiAutomationUtil.WithTimeout(() => TextContextExtractor.Extract((int)app.ProcessId, payload), 900, new List<string>());
-            return CaptureResult.Success(ResolvedResult.FromCapture(PathUtil.SaveCapturedText(payload, app.ProcessName, app.Title, ctx), "captured-text", payload, 22));
+            // Clipboard fallback has no reliable UIA position. Extracting from the focused
+            // window in that case can attach unrelated messages to an otherwise exact copy.
+            var ctx = hasFreshUia
+                ? UiAutomationUtil.WithTimeout(() => TextContextExtractor.Extract((int)app.ProcessId, payload), 900, new List<string>())
+                : new List<string>();
+            var origin = hasFreshUia ? TextCaptureOrigin.FromUiAutomation(ctx.Count > 0) : TextCaptureOrigin.FromClipboard();
+            return Tag(CaptureResult.Success(ResolvedResult.FromCapture(PathUtil.SaveCapturedText(payload, app.ProcessName, app.Title, ctx, origin: origin), "captured-text", payload, 36)), "text", snapshot);
         }
-        return CaptureResult.Fail("先选中内容，或在 QQ/微信点开文件后再试。");
+        var hint = TerminalApps.Contains(app.ProcessName) ? "终端内请先选中文字再按快捷键（不会自动发 Ctrl+C）。" : "先选中内容，或在 QQ/微信点开文件后再试。";
+        return Tag(CaptureResult.Fail(hint), "empty", snapshot);
     }
 
     private static UiAutomationUtil.SelectionInfo? GetTerminalSelection(ForegroundApp app, AutomationElement? win)
@@ -115,16 +134,18 @@ public sealed class CaptureCoordinator : IDisposable
         return null;
     }
 
-    private static bool SendCopyAndWait(uint before)
+    private static bool SendCopyAndWait(uint before, IntPtr target)
     {
         NativeMethods.SendCtrl(NativeMethods.VK_C); if (Wait(before, 16)) return true;
+        if (NativeMethods.GetForegroundWindow() != target) return false;
         NativeMethods.SendCopyToFocus(); if (Wait(before, 12)) return true;
+        if (NativeMethods.GetForegroundWindow() != target) return false;
         NativeMethods.SendCtrlLegacy(NativeMethods.VK_C); return Wait(before, 12);
     }
 
     private static bool Wait(uint before, int n) { for (var i = 0; i < n; i++) { Thread.Sleep(10); if (ClipboardService.Sequence != before) return true; } return false; }
 
-    public static bool IsCopySafe(ForegroundApp app) => !TerminalApps.Contains(app.ProcessName) && CopySafeApps.Contains(app.ProcessName);
+    public static bool IsCopySafe(ForegroundApp app) => !app.IsOwnProcess && !TerminalApps.Contains(app.ProcessName);
 
     private static bool LooksLikeAnyPathOutput(string text)
     {

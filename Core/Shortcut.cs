@@ -14,7 +14,9 @@ public sealed record Shortcut(string Spec, string Label, uint VirtualKey, Hotkey
         .ToDictionary(x => x.a, x => x.Item2, StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<uint, (string Spec, string Label)> ByVk = KeyTable.ToDictionary(k => k.Vk, k => (k.Spec, k.Label));
 
-    public static Shortcut Default { get; } = Parse("ctrl+2");
+    public static Shortcut Default { get; } = Parse("alt+2");
+    public static Shortcut DefaultHistory { get; } = Parse("alt+e");
+    public static Shortcut DefaultShelf { get; } = Parse("alt+3");
     public uint RegisterModifiers => (uint)(Modifiers | HotkeyModifiers.NoRepeat);
 
     private static (uint, string, string, string[])[] BuildKeyTable()

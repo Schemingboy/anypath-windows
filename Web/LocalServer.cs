@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AnyPath.Core;
+using AnyPath.UI;
 
 namespace AnyPath.Web;
 
@@ -44,8 +45,10 @@ public sealed class LocalServer : IDisposable
     public LocalServer(AppConfig config, Func<BridgeCaptureRequest, BridgeCaptureResponse> onCapture)
     {
         _config = config; _onCapture = onCapture;
-        HistoryStore.Changed += NotifySse;
     }
+
+    private static string Appearance => Theme.IsDark ? "dark" : "light";
+    private void ThemeChanged(object? sender, EventArgs e) => NotifySse();
 
     private void NotifySse()
     {
@@ -61,6 +64,8 @@ public sealed class LocalServer : IDisposable
             _listener = new TcpListener(IPAddress.Loopback, _config.BridgePort);
             _listener.Start(64);
             Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            HistoryStore.Changed += NotifySse;
+            Theme.Changed += ThemeChanged;
             _running = true;
             _acceptTask = Task.Run(AcceptLoopAsync);
             AppPaths.Log($"local bridge on 127.0.0.1:{Port}");
@@ -73,6 +78,7 @@ public sealed class LocalServer : IDisposable
     {
         if (!_running) return;
         _running = false;
+        Theme.Changed -= ThemeChanged;
         HistoryStore.Changed -= NotifySse;
         NotifySse();
         try { _cts.Cancel(); } catch { }
@@ -199,7 +205,7 @@ public sealed class LocalServer : IDisposable
             var all = HistoryStore.ListEnrichedItems(limit, "all", "");
             var filtered = HistoryStore.FilterItems(all, limit, p.GetValueOrDefault("category", "all"), p.GetValueOrDefault("q", ""));
             foreach (var it in filtered) it.FullContent = "";
-            return HttpResponse.Json(200, new { ok = true, hotkey_label = _config.HotkeyLabel, revision = HistoryStore.Revision, counts = HistoryStore.Counts(all), items = filtered });
+            return HttpResponse.Json(200, new { ok = true, theme = Appearance, hotkey_label = _config.HotkeyLabel, revision = HistoryStore.Revision, counts = HistoryStore.Counts(all), items = filtered });
         }
         if (req.Method == "GET" && req.Path.StartsWith("/api/item/", StringComparison.Ordinal))
         {
@@ -254,7 +260,8 @@ public sealed class LocalServer : IDisposable
     {
         using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("AnyPath.Web.index.html");
         if (s is null) return "AnyPath UI missing"u8.ToArray();
-        using var ms = new MemoryStream(); s.CopyTo(ms); return ms.ToArray();
+        using var reader = new StreamReader(s, Encoding.UTF8);
+        return Encoding.UTF8.GetBytes(reader.ReadToEnd().Replace("data-theme=\"system\"", $"data-theme=\"{Appearance}\""));
     }
 
     private static string ContentTypeFor(string p) => Path.GetExtension(p).ToLowerInvariant() switch

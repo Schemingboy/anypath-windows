@@ -56,6 +56,7 @@ public static class HistoryStore
 
     public static long Revision => Interlocked.Read(ref _revision);
     public static event Action? Changed;
+    internal static Func<string[]>? ProtectedPaths { get; set; }
     public static string NextId() => $"ap-{DateTime.UtcNow.Ticks}-{Interlocked.Increment(ref _idSeq)}";
     public static string ExpandPath(string raw) => PathUtil.ExpandPath(PathUtil.StripLineAnchor(raw));
 
@@ -95,6 +96,26 @@ public static class HistoryStore
         }
     }
 
+    internal static void Cleanup(string root, List<string> obsolete, int keep = PathUtil.MaxCapturedFiles)
+    {
+        lock (Sync)
+        {
+            // A failed history read must prevent cleanup.
+            var history = File.Exists(AppPaths.HistoryFile)
+                ? JsonSerializer.Deserialize<List<HistoryRecord>>(File.ReadAllText(AppPaths.HistoryFile))
+                : [];
+            if (history is null) return;
+            var live = history.SelectMany(r => (r.CardPaths ?? []).Concat(r.OriginalPaths ?? []).Concat(r.Text.Split('\n')))
+                .Select(ExpandPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (ProtectedPaths != null) live.UnionWith(ProtectedPaths());
+            foreach (var p in obsolete) PathUtil.DeleteOwned(p, root, live);
+            var files = new DirectoryInfo(root).GetFiles();
+            if (files.Length <= keep) return;
+            foreach (var f in files.Where(PathUtil.HasMarker).OrderByDescending(f => f.LastWriteTimeUtc).Skip(keep))
+                PathUtil.DeleteOwned(f.FullName, root, live);
+        }
+    }
+
     public static bool DeleteRecordById(string id, string? historyFile = null)
     {
         lock (Sync)
@@ -103,7 +124,7 @@ public static class HistoryStore
             var records = LoadRawRecords(200, file);
             var remaining = records.Where(r => r.Id != id).ToList();
             if (remaining.Count == records.Count) return false;
-            SaveRawRecords(remaining, file);
+            SaveRawRecords(remaining, historyFile);
             return true;
         }
     }
@@ -113,6 +134,7 @@ public static class HistoryStore
     public static (string AppName, string WindowTitle, string Body, string Selected) ExtractSelectedText(string raw)
     {
         var body = (raw ?? "").Replace("\r\n", "\n");
+        if (NoteEvidence.Extract(body, out var exact)) return ("Obsidian", "", body, exact);
         string app = "", win = "";
         var m = TextMetaRe.Match(body);
         if (m.Success) { app = m.Groups["app"].Value.Trim(); win = m.Groups["window"].Value.Trim(); body = body[(m.Index + m.Length)..].TrimStart(); }
@@ -130,7 +152,7 @@ public static class HistoryStore
             var p = ExpandPath(pathStr);
             if (!File.Exists(p) || new FileInfo(p).Length > 256_000) return "";
             var sel = ExtractSelectedText(File.ReadAllText(p, Encoding.UTF8)).Selected;
-            return PathUtil.SafeSlice(string.Join(" ", sel.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), 2000);
+            return Path.GetFileName(p).Contains("_Obsidian_", StringComparison.Ordinal) ? p : sel;
         }
         catch { return ""; }
     }
@@ -254,8 +276,12 @@ public static class HistoryStore
         {
             item.FullContent = File.ReadAllText(file, Encoding.UTF8);
             string title = "", excerpt = "";
+            var citation = WebEvidence.Extract(item.FullContent, out var quote);
+            if (citation) excerpt = PathUtil.SafeSlice(quote, 200);
+            // Only the generated URL and title belong to the web metadata.
             foreach (var s in item.FullContent.Split('\n').Select(l => l.Trim()))
             {
+                if (citation && s.StartsWith("捕获于 ")) break;
                 if (s.StartsWith("URL:")) { item.Url = s[4..].Trim(); if (Uri.TryCreate(item.Url, UriKind.Absolute, out var u)) item.Domain = u.Host; }
                 else if (s.StartsWith("Title:")) title = s[6..].Trim();
                 else if (s.StartsWith("Selector:")) item.Selector = s[9..].Trim();
@@ -264,8 +290,13 @@ public static class HistoryStore
                 else if (s.StartsWith("Media:")) item.MediaUrls.Add(s[6..].Trim());
                 else if (s.StartsWith("Text:")) excerpt = s[5..].Trim();
             }
-            item.Title = PathUtil.FirstNonEmpty(title, item.Domain, fallback);
-            item.Subtitle = PathUtil.FirstNonEmpty(item.Domain, item.Url);
+            var primary = item.Source == "web-element"
+                ? PathUtil.FirstNonEmpty(excerpt, title, item.Domain, fallback)
+                : PathUtil.FirstNonEmpty(title, excerpt, item.Domain, fallback);
+            item.Title = primary;
+            item.Subtitle = item.Source == "web-element" && !string.IsNullOrWhiteSpace(title) && !title.Equals(primary, StringComparison.OrdinalIgnoreCase)
+                ? (item.Domain.Length > 0 ? $"{item.Domain} · {title}" : title)
+                : PathUtil.FirstNonEmpty(item.Domain, item.Url);
             item.Excerpt = PathUtil.FirstNonEmpty(excerpt, item.Selector, item.Url);
         }
         catch { }

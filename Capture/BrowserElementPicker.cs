@@ -24,16 +24,30 @@ public sealed class BrowserElementPicker
     private bool _active, _closed, _actionQueued;
     private List<AutomationElement> _candidates = [];
     private int _index;
+    private bool _querying;
+    private readonly IntPtr _browser;
+    private bool Inside(POINT p) => NativeMethods.GetForegroundWindow() == _browser &&
+        p.X >= _browserRect.Left + 2 && p.X <= _browserRect.Right - 2 &&
+        p.Y >= _browserRect.Top + 2 && p.Y <= _browserRect.Bottom - 2;
+
+    private void ClearTarget()
+    {
+        _current = null;
+        _candidates = [];
+        _border?.HideVisual();
+        _pill?.HideVisual();
+    }
     private AutomationElement? _current;
 
     public event Action<WebElementInfo>? ElementCaptured;
     public event Action? Cancelled;
-    public event Action? PageCaptureRequested;
+    public event Action<string>? PageCaptureRequested;
     public bool IsActive => _active;
 
     public BrowserElementPicker(ForegroundApp app, AutomationElement browserWindow, BrowserInfo browser,
         string url, string title, string hotkeyLabel = "Ctrl+2")
     {
+        _browser = app.Hwnd;
         _url = url; _title = title; _hotkeyLabel = hotkeyLabel;
         NativeMethods.GetWindowRect(app.Hwnd, out _browserRect);
         _timer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(32) };
@@ -57,7 +71,7 @@ public sealed class BrowserElementPicker
         _timer.Start();
     }
 
-    public void RequestPageCapture() { if (!_active) return; StopActive(); PageCaptureRequested?.Invoke(); }
+    public void RequestPageCapture(string reason = "") { if (!_active) return; StopActive(); PageCaptureRequested?.Invoke(reason); }
 
     public void Close()
     {
@@ -96,6 +110,13 @@ public sealed class BrowserElementPicker
         if (nCode >= 0 && _active)
         {
             var msg = wParam.ToInt32();
+            var pos = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam).pt;
+            if (!Inside(pos))
+            {
+                if (msg == NativeMethods.WM_MOUSEMOVE) { _lastQueried = new(int.MinValue, int.MinValue); ClearTarget(); }
+                else Async(Cancel);
+                return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+            }
             if (msg == NativeMethods.WM_MOUSEMOVE)
             {
                 var pt = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam).pt;
@@ -128,68 +149,113 @@ public sealed class BrowserElementPicker
         return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
     }
 
-    private void OnTick(object? s, EventArgs e)
+    private async void OnTick(object? s, EventArgs e)
     {
-        if (!_active || Environment.TickCount64 - _lastMoveTick < 40) return;
+        if (!_active || _querying || Environment.TickCount64 - _lastMoveTick < 40) return;
         NativeMethods.GetCursorPos(out var pt);
-        if (Math.Abs(pt.X - _lastQueried.X) <= 2 && Math.Abs(pt.Y - _lastQueried.Y) <= 2) return;
+        if (Math.Abs((long)pt.X - _lastQueried.X) <= 2 && Math.Abs((long)pt.Y - _lastQueried.Y) <= 2) return;
         _lastQueried = pt;
-        if (pt.X < _browserRect.Left + 2 || pt.X > _browserRect.Right - 2 || pt.Y < _browserRect.Top + 2 || pt.Y > _browserRect.Bottom - 2)
-        { _border?.HideVisual(); _pill?.HideVisual(); return; }
-
+        ClearTarget();
+        if (!Inside(pt)) return;
+        _querying = true;
         _border?.SetQueryMode(true); _pill?.SetQueryMode(true);
-        AutomationElement? el;
-        try { el = UiAutomationUtil.ElementAtPoint(pt.X, pt.Y); }
-        finally { _border?.SetQueryMode(false); _pill?.SetQueryMode(false); }
-        if (el is null || UiAutomationUtil.ProcessId(el) == Environment.ProcessId) return;
+        List<AutomationElement> chain;
+        try { chain = await Task.Run(() => Query(pt)).WaitAsync(TimeSpan.FromMilliseconds(650)); }
+        catch
+        {
+            AppPaths.Log("picker: uia timeout -> fallback page");
+            RequestPageCapture("页面元素树响应超时，已改为捕获整页");
+            return;
+        }
+        finally { _querying = false; _border?.SetQueryMode(false); _pill?.SetQueryMode(false); }
+        NativeMethods.GetCursorPos(out var now);
+        var (dx, dy) = NativeMethods.DragThreshold();
+        if (!_active || !Inside(now) || Math.Abs(now.X - pt.X) > dx || Math.Abs(now.Y - pt.Y) > dy || chain.Count == 0) return;
+        _candidates = chain; _index = 0; _current = chain[0];
+        UpdateHighlight();
+    }
 
+    private static List<AutomationElement> Query(POINT pt)
+    {
+        var el = UiAutomationUtil.ElementAtPoint(pt.X, pt.Y);
+        if (el is null || UiAutomationUtil.ProcessId(el) == Environment.ProcessId) return [];
         var ancestors = UiAutomationUtil.GetAncestors(el, 14);
         var docIdx = ancestors.FindIndex(x => UiAutomationUtil.ControlTypeName(x) == "Document");
-        if (docIdx < 0) return;
+        if (docIdx < 0) return [];
         var chain = ancestors.Take(docIdx + 1).ToList();
         while (chain.Count > 1 && UiAutomationUtil.ControlTypeName(chain[0]) is "Pane" or "Group" or "Custom" or "Document" && UiAutomationUtil.Name(chain[0]).Trim().Length == 0)
             chain.RemoveAt(0);
-        if (chain.Count == 0 || SameElement(chain[0], _current)) return;
-        _candidates = chain; _index = 0; _current = chain[0];
-        UpdateHighlight();
+        return chain;
     }
 
     private void MoveParent() { if (_active && _index < _candidates.Count - 1) { _current = _candidates[++_index]; UpdateHighlight(); } }
     private void MoveChild() { if (_active && _index > 0) { _current = _candidates[--_index]; UpdateHighlight(); } }
 
-    private void UpdateHighlight()
+    private async void UpdateHighlight()
     {
         if (_current is null) return;
-        var b = UiAutomationUtil.Bounds(_current);
+        var target = _current;
+        (Rect b, string id, string role, string name) data;
+        try { data = await Task.Run(() => (UiAutomationUtil.Bounds(target), UiAutomationUtil.AutomationId(target),
+            UiAutomationUtil.RoleLabel(target), UiAutomationUtil.Name(target))).WaitAsync(TimeSpan.FromMilliseconds(500)); }
+        catch { if (_current == target) RequestPageCapture("页面元素响应超时，已改为捕获整页"); return; }
+        if (!_active || _current != target) return;
+        var b = data.b;
         if (b.IsEmpty || b.Width < 1 || b.Height < 1) { _border?.HideVisual(); _pill?.HideVisual(); return; }
         var r = new RECT { Left = (int)Math.Round(b.Left), Top = (int)Math.Round(b.Top), Right = (int)Math.Round(b.Right), Bottom = (int)Math.Round(b.Bottom) };
         _border?.SetBounds(r);
-        var id = UiAutomationUtil.AutomationId(_current);
-        _pill?.SetText($"{UiAutomationUtil.RoleLabel(_current)}{(id.Length > 0 ? "#" + id : "")}  {PathUtil.Shorten(UiAutomationUtil.Name(_current), 46)}  {r.Width}×{r.Height}  [{_index + 1}/{_candidates.Count}]");
-        var top = r.Top > 48 ? r.Top - 38 : Math.Min(r.Bottom + 6, _browserRect.Bottom - 40);
-        _pill?.SetBounds(new RECT { Left = Math.Max(r.Left, 8), Top = top, Right = Math.Min(r.Left + 760, _browserRect.Right - 8), Bottom = top + 32 });
+        var id = data.id;
+        _pill?.SetText($"{data.role}{(id.Length > 0 ? "#" + id : "")}  {PathUtil.Shorten(data.name, 46)}  {r.Width}×{r.Height}  [{_index + 1}/{_candidates.Count}]");
+        _pill?.SetBounds(ComputePillBounds(r, _browserRect));
     }
 
-    private void CaptureCurrent()
+    public static RECT ComputePillBounds(RECT element, RECT browser)
     {
-        if (!_active || _current is null) { Cancel(); return; }
-        var el = _current; StopActive();
+        var maxW = Math.Max(180, Math.Min(760, browser.Width - 16));
+        var minLeft = browser.Left + 8;
+        var maxLeft = Math.Max(minLeft, browser.Right - 8 - maxW);
+        var left = Math.Clamp(element.Left, minLeft, maxLeft);
+        var top = element.Top - browser.Top > 48
+            ? element.Top - 38
+            : Math.Min(element.Bottom + 6, Math.Max(browser.Top + 8, browser.Bottom - 40));
+        return new RECT { Left = left, Top = top, Right = left + maxW, Bottom = top + 32 };
+    }
+
+    private async void CaptureCurrent()
+    {
+        NativeMethods.GetCursorPos(out var pt);
+        if (!_active || !Inside(pt)) { Cancel(); return; }
+        var el = _current;
+        if (el is null)
+        {
+            var chain = await Task.Run(() => Query(pt));
+            el = chain.FirstOrDefault();
+            if (el is null) { RequestPageCapture("未命中页面元素，已改为捕获整页"); return; }
+        }
+        StopActive();
+        WebElementInfo info;
+        try { info = await Task.Run(() => Describe(el)).WaitAsync(TimeSpan.FromMilliseconds(1200)); }
+        catch { PageCaptureRequested?.Invoke("元素读取超时，已改为捕获整页"); return; }
+        ElementCaptured?.Invoke(info);
+    }
+
+    private WebElementInfo Describe(AutomationElement el)
+    {
         var text = UiAutomationUtil.Name(el).Trim();
         if (text.Length == 0)
             text = string.Join(" ", UiAutomationUtil.FindAll(el, TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text), 8)
                 .Select(c => UiAutomationUtil.Name(c).Trim()).Where(s => s.Length > 0));
-        ElementCaptured?.Invoke(new WebElementInfo
+        return new WebElementInfo
         {
             Url = _url, Title = _title, Role = UiAutomationUtil.RoleLabel(el), Name = UiAutomationUtil.Name(el).Trim(),
             AutomationId = UiAutomationUtil.AutomationId(el), ClassName = UiAutomationUtil.ClassName(el),
             Selector = UiAutomationUtil.BuildSelector(el), XPath = UiAutomationUtil.BuildApproximateXPath(el),
             Locator = UiAutomationUtil.BuildLocator(el), Text = PathUtil.SafeSlice(text, 400),
             Bounds = UiAutomationUtil.Bounds(el), LinkUrl = UiAutomationUtil.ControlTypeName(el) == "Hyperlink" ? UiAutomationUtil.GetValue(el) : ""
-        });
+        };
     }
 
     private void Cancel() { if (!_active) return; StopActive(); Cancelled?.Invoke(); }
-    private static bool SameElement(AutomationElement? a, AutomationElement? b) { if (a is null || b is null) return false; try { return a.GetRuntimeId().SequenceEqual(b.GetRuntimeId()); } catch { return false; } }
 }
 
 internal sealed class PickerWindow : Window
@@ -205,10 +271,13 @@ internal sealed class PickerWindow : Window
         Width = Height = 1; Left = Top = -10000;
         if (isPill)
         {
-            _text = new TextBlock { Foreground = Brushes.White, FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 10, 0), TextTrimming = TextTrimming.CharacterEllipsis };
-            _border = new Border { Background = new SolidColorBrush(Color.FromArgb(238, 15, 23, 42)), BorderBrush = new SolidColorBrush(Color.FromRgb(56, 189, 248)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7), Child = _text };
+            _text = new TextBlock { FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 10, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+            _text.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
+            _border = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Child = _text };
         }
-        else _border = new Border { Background = new SolidColorBrush(Color.FromArgb(26, 14, 165, 233)), BorderBrush = new SolidColorBrush(Color.FromRgb(14, 165, 233)), BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(3) };
+        else _border = new Border { BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(3) };
+        _border.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+        _border.SetResourceReference(Border.BackgroundProperty, isPill ? "SurfaceBrush" : "PickerBrush");
         Content = _border;
         SourceInitialized += (_, _) =>
         {

@@ -1,90 +1,92 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="system">
 <head>
   <meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>AnyPath</title>
   <style>
-    :root{--bg:#f8fafc;--sf:#fff;--sfh:#f1f5f9;--bd:#e2e8f0;--tx:#0f172a;--mu:#64748b;--ac:#0284c7;--acs:#e0f2fe;--act:#0369a1;--dg:#dc2626;--cd:#f1f5f9;--sh:0 1px 2px rgba(15,23,42,.05)}
-    @media(prefers-color-scheme:dark){:root{--bg:#0b1120;--sf:#111827;--sfh:#1e293b;--bd:#1f2937;--tx:#f1f5f9;--mu:#94a3b8;--ac:#38bdf8;--acs:rgba(56,189,248,.14);--act:#7dd3fc;--dg:#f87171;--cd:#0f172a;--sh:0 1px 3px rgba(0,0,0,.35)}}
+    :root{color-scheme:light;--bg:#f7f7f8;--sf:#fff;--sfh:#f0f1f3;--sfa:#fff;--bd:#e4e5e8;--tx:#17181b;--mu:#62656d;--ac:#2a5bd7;--acs:#eaf0fe;--act:#2a5bd7;--dg:#d92d20;--dgs:#feeceb;--cd:#f2f3f5;--ease:cubic-bezier(.23,1,.32,1)}
+    :root[data-theme="dark"]{color-scheme:dark;--bg:#18181b;--sf:#1f2024;--sfh:#272930;--sfa:#32343d;--bd:#2f3138;--tx:#f4f4f5;--mu:#9a9da6;--ac:#5b8af0;--acs:#22304d;--act:#8cb0ff;--dg:#f87171;--dgs:#3e1e20;--cd:#15161a}
     *{box-sizing:border-box}
-    body{margin:0;background:var(--bg);color:var(--tx);font:13px/1.45 "Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",sans-serif;-webkit-font-smoothing:antialiased}
-    .app{max-width:780px;margin:0 auto;padding:14px 14px 40px}
+    ::selection{background:var(--acs);color:var(--tx)}
+    body{margin:0;background:var(--bg);color:var(--tx);font:13.5px/1.55 "Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",sans-serif;-webkit-font-smoothing:antialiased}
+    .app{max-width:740px;margin:0 auto;padding:20px 16px 48px}
     .bar,.brand,.acts,.tabs,.chead,.badges,.cacts,.mhead{display:flex;align-items:center;gap:8px}
     .bar,.chead,.mhead{justify-content:space-between}
-    .bar{margin-bottom:12px}
-    .logo{width:24px;height:24px;border-radius:7px;background:linear-gradient(135deg,#0f172a,#0284c7);color:#fff;font:700 12px/24px inherit;text-align:center}
-    h1{margin:0;font-size:15px;font-weight:700;letter-spacing:-.01em}
-    .pill{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--mu);background:var(--sf);border:1px solid var(--bd);padding:2px 8px;border-radius:999px}
-    .dot{width:6px;height:6px;border-radius:50%;background:#10b981;box-shadow:0 0 0 3px rgba(16,185,129,.18)}.dot.off{background:#f59e0b;box-shadow:none}
-    .btn{border:1px solid var(--bd);background:var(--sf);color:var(--mu);border-radius:8px;padding:4px 9px;font-size:11px;cursor:pointer;text-decoration:none;transition:.12s}
-    .btn:hover{color:var(--tx);background:var(--sfh)}.btn.pri{border-color:var(--ac);color:var(--act);background:var(--acs)}.btn.dg:hover{color:var(--dg);border-color:var(--dg)}
-    .search{position:relative;margin-bottom:10px}
-    .search input{width:100%;padding:8px 54px 8px 32px;border-radius:10px;border:1px solid var(--bd);background:var(--sf);color:var(--tx);font-size:13px;outline:none}
+    .bar{margin-bottom:16px}
+    h1{margin:0;font-size:17px;font-weight:600;letter-spacing:-.02em}
+    .pill{display:inline-flex;align-items:center;gap:6px;font:11.5px "Cascadia Mono","Consolas",monospace;color:var(--mu);background:var(--sfh);padding:3px 8px;border-radius:6px}
+    .dot{display:none}.dot.off{display:inline;color:var(--dg)}
+    .btn{border:1px solid var(--bd);background:var(--sf);color:var(--tx);border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer;text-decoration:none;transition:background-color .14s var(--ease),transform .14s var(--ease)}
+    .btn:hover{background:var(--sfh)}.btn:active{transform:scale(.97)}.btn.pri{border-color:var(--ac);color:#fff;background:var(--ac)}.btn.pri:hover{opacity:.9}.btn.dg{color:var(--dg)}.btn.dg:hover{background:var(--dgs);border-color:var(--dg)}
+    .search{position:relative;margin-bottom:12px}
+    .search input{width:100%;padding:9px 44px 9px 34px;border-radius:8px;border:1px solid var(--bd);background:var(--sf);color:var(--tx);font-size:13px;outline:none;transition:border-color .14s var(--ease)}
     .search input:focus{border-color:var(--ac)}
-    .sico{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--mu);pointer-events:none}
-    .skbd{position:absolute;right:10px;top:50%;transform:translateY(-50%);font:11px monospace;color:var(--mu);border:1px solid var(--bd);padding:1px 5px;border-radius:5px;pointer-events:none}
-    .tabs{overflow-x:auto;padding-bottom:4px;margin-bottom:10px;scrollbar-width:none}.tabs::-webkit-scrollbar{display:none}
-    .tab{border:1px solid var(--bd);background:var(--sf);color:var(--mu);border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:5px}
-    .tab:hover{background:var(--sfh);color:var(--tx)}.tab.active{background:var(--acs);border-color:var(--ac);color:var(--act);font-weight:600}
-    .cnt{font-size:11px;opacity:.78}
-    .tip{font-size:11px;color:var(--mu);margin-bottom:10px;padding:6px 10px;border-radius:9px;background:var(--sf);border:1px dashed var(--bd)}
-    .list{display:flex;flex-direction:column;gap:10px}
-    .card{background:var(--sf);border:1px solid var(--bd);border-radius:12px;padding:11px 12px;box-shadow:var(--sh);transition:border-color .12s}
-    .card:hover,.card.sel{border-color:var(--ac)}.card.sel{box-shadow:0 0 0 2px var(--acs)}
-    .ref{padding:1px 7px;border-radius:6px;background:var(--acs);color:var(--act);font:700 11px "Cascadia Code","Consolas",monospace;cursor:pointer}
-    .cat{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--mu)}
+    .sico{position:absolute;left:11px;top:50%;transform:translateY(-50%);color:var(--mu);pointer-events:none}
+    .skbd{position:absolute;right:10px;top:50%;transform:translateY(-50%);font:11px "Cascadia Mono",monospace;color:var(--mu);border:1px solid var(--bd);padding:1px 6px;border-radius:4px;pointer-events:none}
+    .tabs{display:inline-flex;gap:2px;padding:3px;border-radius:8px;background:var(--sfh);margin-bottom:16px;overflow-x:auto;max-width:100%;scrollbar-width:none}.tabs::-webkit-scrollbar{display:none}
+    .tab{border:0;background:transparent;color:var(--mu);border-radius:6px;padding:5px 12px;font-size:12.5px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;transition:background-color .15s var(--ease),color .15s var(--ease)}
+    .tab:hover{color:var(--tx)}.tab.active{background:var(--sfa);color:var(--tx);font-weight:600}
+    .list{display:flex;flex-direction:column;gap:8px}
+    .card{background:var(--sf);border:1px solid var(--bd);border-radius:10px;padding:12px 14px;transition:border-color .14s var(--ease),background-color .14s var(--ease)}
+    .card:hover{border-color:color-mix(in srgb,var(--bd) 55%,var(--mu))}.card.sel{border-color:var(--ac);background:color-mix(in srgb,var(--sf) 92%,var(--acs))}
+    .ref{padding:1px 6px;border-radius:5px;background:var(--sfh);color:var(--mu);font:600 11px "Cascadia Mono","Consolas",monospace;cursor:pointer;font-variant-numeric:tabular-nums}
+    .cat{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:var(--mu)}
     .ico{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
-    .exp{font-size:10px;padding:1px 5px;border-radius:5px;color:var(--dg);background:rgba(220,38,38,.1)}
-    .time{font-size:11px;color:var(--mu);font-variant-numeric:tabular-nums}
-    .title{font-size:13px;font-weight:600;margin:5px 0 3px;word-break:break-word}
-    .sub{font-size:11px;color:var(--mu);margin-bottom:6px;word-break:break-all}
-    .exc{font-size:12px;color:var(--mu);background:var(--cd);padding:6px 8px;border-radius:7px;margin-bottom:7px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
-    .mono{font:11px "Cascadia Code","Consolas",monospace;color:var(--mu);background:var(--cd);padding:4px 7px;border-radius:6px;margin-bottom:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mono.ac{color:var(--act)}
-    .thumb{margin-bottom:7px;border-radius:8px;overflow:hidden;border:1px solid var(--bd);background:var(--cd);max-height:180px;display:flex;justify-content:center;cursor:zoom-in}.thumb img{max-width:100%;max-height:180px;object-fit:contain}
+    .exp{font-size:10.5px;padding:1px 6px;border-radius:4px;color:var(--dg);background:var(--dgs);font-weight:600}
+    .time{font-size:11.5px;color:var(--mu);font-variant-numeric:tabular-nums}
+    .title{font-size:13.5px;font-weight:600;margin:6px 0 3px;word-break:break-word}
+    .sub{font-size:11.5px;color:var(--mu);margin-bottom:8px;word-break:break-all}
+    .exc{font-size:12.5px;color:var(--mu);background:var(--cd);padding:7px 9px;border-radius:6px;margin-bottom:8px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+    .mono{font:11.5px "Cascadia Mono","Consolas",monospace;color:var(--mu);background:var(--cd);padding:5px 8px;border-radius:6px;margin-bottom:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mono.ac{color:var(--act)}
+    .thumb{margin-bottom:8px;border-radius:8px;overflow:hidden;border:1px solid var(--bd);background:var(--cd);max-height:180px;display:flex;justify-content:center;cursor:zoom-in}.thumb img{max-width:100%;max-height:180px;object-fit:contain}
     .cacts{flex-wrap:wrap;gap:6px}
-    .empty{text-align:center;padding:44px 16px;color:var(--mu);background:var(--sf);border:1px dashed var(--bd);border-radius:12px}
-    .mbd{position:fixed;inset:0;background:rgba(2,6,23,.62);display:none;align-items:center;justify-content:center;padding:16px;z-index:100}.mbd.open{display:flex}
-    .modal{width:100%;max-width:660px;max-height:85vh;background:var(--sf);border:1px solid var(--bd);border-radius:14px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.35)}
-    .mhead{padding:11px 14px;border-bottom:1px solid var(--bd);font-weight:600}.mbody{padding:14px;overflow:auto;font-size:12px}
-    .mpre{margin:0;white-space:pre-wrap;word-break:break-word;font:12px "Cascadia Code","Consolas",monospace;background:var(--cd);padding:10px;border-radius:8px}
+    .detail-box{margin-top:10px;padding-top:10px;border-top:1px solid var(--bd);animation:openDetail .2s var(--ease)}
+    @keyframes openDetail{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+    .empty{text-align:center;padding:44px 16px;color:var(--mu);background:var(--sf);border:1px solid var(--bd);border-radius:10px}
+    .mpre{margin:0;white-space:pre-wrap;word-break:break-word;font:12px/1.5 "Cascadia Mono","Consolas",monospace;background:var(--cd);padding:10px;border-radius:6px;max-height:360px;overflow:auto}
     .mimg{max-width:100%;border-radius:8px;display:block;margin:0 auto 10px}
-    .toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#0f172a;color:#f8fafc;padding:7px 14px;border-radius:999px;font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,.3);opacity:0;pointer-events:none;transition:opacity .15s;z-index:200}.toast.show{opacity:1}
+    .toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--tx);color:var(--sf);padding:7px 14px;border-radius:8px;font-size:12px;opacity:0;pointer-events:none;transition:opacity .15s var(--ease);z-index:200}.toast.show{opacity:1}
+    @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
   </style>
 </head>
 <body>
   <div class="app">
     <div class="bar">
-      <div class="brand"><div class="logo">/</div><h1>AnyPath</h1><span class="pill"><span class="dot" id="live-dot"></span><span id="hotkey-text">Ctrl+2</span></span></div>
+      <div class="brand"><h1>AnyPath</h1><span class="pill"><span class="dot" role="status" id="live-dot">重连中</span><span id="hotkey-text">Alt+2</span></span></div>
       <div class="acts"><button class="btn" id="btn-refresh">刷新</button><button class="btn dg" id="btn-clear">清空</button></div>
     </div>
     <div class="search">
       <span class="sico"><svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span>
-      <input id="search-input" type="text" placeholder="搜索路径、标题、域名、正文…" /><span class="skbd">/</span>
+      <input id="search-input" type="text" placeholder="搜索历史" /><span class="skbd">/</span>
     </div>
     <div class="tabs" id="tabs"></div>
-    <div class="tip">快捷键：<b>/</b> 搜索 · <b>↑↓</b> 选择 · <b>Enter</b> 复制路径 · <b>Space</b> 详情 · <b>Del</b> 删除 · 实时 SSE 同步</div>
     <div class="list" id="list"></div>
   </div>
-  <div class="mbd" id="modal-backdrop"><div class="modal"><div class="mhead"><span id="modal-title">详情</span><div class="acts" id="modal-actions"></div></div><div class="mbody" id="modal-body"></div></div></div>
   <div class="toast" id="toast"></div>
   <script>
     const ICO={web:'<svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></svg>',image:'<svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-7 7"/></svg>',media:'<svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 9 5 3-5 3z"/></svg>',text:'<svg class="ico" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>',file:'<svg class="ico" viewBox="0 0 24 24"><path d="M4 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>'};
     const TABS=[['all','全部',''],['web','网页',ICO.web],['image','图片',ICO.image],['media','媒体',ICO.media],['text','文本',ICO.text],['file','文件',ICO.file]];
     const $=id=>document.getElementById(id),esc=s=>String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-    let cat='all',q='',items=[],sel=0,sig='',toastT=null;
-    $('tabs').innerHTML=TABS.map(([k,l,i])=>`<button class="tab${k==='all'?' active':''}" data-cat="${k}">${i}${l} <span class="cnt" id="cnt-${k}">0</span></button>`).join('');
+    let cat='all',q='',items=[],sel=0,sig='',toastT=null,expandedId=null,detailCache={};
+    $('tabs').innerHTML=TABS.map(([k,l,i])=>`<button class="tab${k==='all'?' active':''}" data-cat="${k}">${i}${l}</button>`).join('');
     function toast(m){const e=$('toast');e.textContent=m;e.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>e.classList.remove('show'),1600);}
     async function load(force=false){
       try{
         const r=await fetch(`/api/items?${new URLSearchParams({category:cat,q})}`);if(!r.ok)return;
-        const d=await r.json();$('hotkey-text').textContent=d.hotkey_label||'Ctrl+2';
-        for(const [k] of TABS){const el=$(`cnt-${k}`);if(el)el.textContent=String((d.counts||{})[k]||0);}
+        const d=await r.json();document.documentElement.dataset.theme=d.theme;$('hotkey-text').textContent=d.hotkey_label||'Alt+2';
         const s=JSON.stringify(d.items);if(!force&&s===sig)return;
-        sig=s;items=d.items||[];sel=Math.min(sel,Math.max(0,items.length-1));render(d.hotkey_label||'Ctrl+2');
+        sig=s;items=d.items||[];sel=Math.min(sel,Math.max(0,items.length-1));render();
       }catch{}
     }
-    function render(hk){
+    function renderDetailHtml(item){
+      const lines=[];for(const [k,v] of [['Path',item.real_path],['Short',item.short_path],['Size',item.size_human],['URL',item.url],['Selector',item.selector],['XPath',item.xpath],['Locator',item.locator]])if(v)lines.push(`${k}: ${v}`);
+      if(item.media_urls?.length)lines.push(`Media:\n${item.media_urls.join('\n')}`);
+      if(item.full_content)lines.push(`\n${item.full_content}`);
+      const copyBody=item.full_content?`<button class="btn" data-act="copy-body" data-id="${esc(item.id)}" style="margin-bottom:8px">复制正文</button>`:'';
+      return `<div class="detail-box">${copyBody}${item.is_image?`<img class="mimg" src="/api/media/${encodeURIComponent(item.id)}" alt=""/>`:''}<pre class="mpre">${esc(lines.join('\n'))}</pre></div>`;
+    }
+    function render(){
       const box=$('list');
-      if(!items.length){box.innerHTML=`<div class="empty"><b>还没有记录</b><div style="margin-top:6px">按 <b>${esc(hk)}</b> 复制文件、图片、文本或网页位置。</div></div>`;return;}
+      if(!items.length){box.innerHTML=`<div class="empty">暂无记录</div>`;return;}
       box.innerHTML=items.map((it,idx)=>{
         const m=it.is_media?[ICO.media,'音视频']:({web:[ICO.web,'网页'],image:[ICO.image,'图片'],text:[ICO.text,'文本'],file:[ICO.file,'文件']}[it.category]||[ICO.file,'文件']);
         let pre='';
@@ -92,49 +94,67 @@
         if(it.excerpt&&(it.category==='web'||it.category==='text'))pre+=`<div class="exc">${esc(it.excerpt)}</div>`;
         if(it.category==='web'&&(it.selector||it.locator))pre+=`<div class="mono ac" title="${esc(it.selector||it.locator)}">${esc(it.selector||it.locator)}</div>`;
         if(it.real_path&&it.category!=='web')pre+=`<div class="mono" title="${esc(it.real_path)}">${esc(it.real_path)}</div>`;
-        const open=it.url&&/^https?:\/\//i.test(it.url)?`<a class="btn" href="${esc(it.url)}" target="_blank" rel="noreferrer">打开链接</a>`:'';
+        const open=it.url&&/^https?:\/\//i.test(it.url)?`<a class="btn" href="${esc(it.url)}" target="_blank" rel="noreferrer">打开</a>`:'';
         const rev=it.real_path&&it.exists?`<button class="btn" data-act="reveal" data-id="${esc(it.id)}">定位</button>`:'';
         const exp=it.category!=='web'&&it.real_path&&it.exists===false?'<span class="exp">已失效</span>':'';
-        return `<div class="card${idx===sel?' sel':''}" data-idx="${idx}"><div class="chead"><div class="badges"><span class="ref" data-act="ref" data-ref="${esc(it.ref)}">${esc(it.ref)}</span><span class="cat">${m[0]} ${m[1]}${it.size_human?' · '+esc(it.size_human):''}</span>${exp}</div><span class="time">${esc(it.timestamp)}</span></div><div class="title">${esc(it.title)}</div>${it.subtitle?`<div class="sub">${esc(it.subtitle)}</div>`:''}${pre}<div class="cacts"><button class="btn pri" data-act="copy" data-id="${esc(it.id)}">复制路径</button><button class="btn" data-act="detail" data-id="${esc(it.id)}">详情</button>${open}${rev}<button class="btn dg" data-act="del" data-id="${esc(it.id)}">删除</button></div></div>`;
+        const isExp=expandedId===it.id&&detailCache[it.id];
+        return `<div class="card${idx===sel?' sel':''}" data-idx="${idx}" data-id="${esc(it.id)}"><div class="chead"><div class="badges"><span class="ref" data-act="ref" data-ref="${esc(it.ref)}">${esc(it.ref)}</span><span class="cat">${m[0]} ${m[1]}${it.size_human?' · '+esc(it.size_human):''}</span>${exp}</div><span class="time">${esc(it.timestamp)}</span></div><div class="title">${esc(it.title)}</div>${it.subtitle?`<div class="sub">${esc(it.subtitle)}</div>`:''}${pre}<div class="cacts"><button class="btn pri" data-act="copy" data-id="${esc(it.id)}">复制</button><button class="btn" data-act="detail" data-id="${esc(it.id)}">${isExp?'收起':'详情'}</button>${open}${rev}<button class="btn dg" data-act="del" data-id="${esc(it.id)}">删除</button></div>${isExp?renderDetailHtml(detailCache[it.id]):''}</div>`;
       }).join('');
     }
-    const closeModal=()=>$('modal-backdrop').classList.remove('open');
-    async function actCopy(id,mode='path'){const r=await fetch(`/api/copy/${encodeURIComponent(id)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode})});toast(r.ok?(mode==='content'?'已复制正文':'已复制路径'):'复制失败');}
-    async function openDetail(id){
-      const r=await fetch(`/api/item/${encodeURIComponent(id)}`);if(!r.ok)return;const {item}=await r.json();
-      $('modal-title').textContent=`${item.ref} · ${item.title}`;
-      $('modal-actions').innerHTML=`<button class="btn pri" onclick="actCopy('${esc(item.id)}','path')">复制路径</button>`+(item.full_content?`<button class="btn" onclick="actCopy('${esc(item.id)}','content')">复制正文</button>`:'')+`<button class="btn" id="modal-close">关闭</button>`;
-      $('modal-close').onclick=closeModal;
-      const lines=[];for(const [k,v] of [['Real Path',item.real_path],['Short Path',item.short_path],['Size',item.size_human],['URL',item.url],['Selector',item.selector],['XPath',item.xpath],['Locator',item.locator]])if(v)lines.push(`${k}: ${v}`);
-      if(item.media_urls?.length)lines.push(`Media:\n${item.media_urls.join('\n')}`);
-      if(item.full_content)lines.push(`\n--- Content ---\n${item.full_content}`);
-      $('modal-body').innerHTML=(item.is_image?`<img class="mimg" src="/api/media/${encodeURIComponent(item.id)}" alt=""/>`:'')+`<pre class="mpre">${esc(lines.join('\n'))}</pre>`;
-      $('modal-backdrop').classList.add('open');
+    async function actCopy(id,mode='path'){try{const r=await fetch(`/api/copy/${encodeURIComponent(id)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode})});toast(r.ok&&(await r.json()).ok?(mode==='content'?'已复制正文':'已复制'):'复制失败');}catch{toast('复制失败');}}
+    function collapseCard(id){
+      if(!id)return;
+      const card=[...document.querySelectorAll('.card')].find(c=>c.dataset.id===id);
+      if(!card)return;
+      card.querySelector('.detail-box')?.remove();
+      const btn=card.querySelector('button[data-act="detail"]');if(btn)btn.textContent='详情';
+    }
+    async function toggleDetail(id){
+      if(expandedId===id){collapseCard(id);expandedId=null;return;}
+      const prevId=expandedId;
+      if(!detailCache[id]){const r=await fetch(`/api/item/${encodeURIComponent(id)}`);if(!r.ok)return;const {item}=await r.json();detailCache[id]=item;}
+      collapseCard(prevId);
+      expandedId=id;
+      const card=[...document.querySelectorAll('.card')].find(c=>c.dataset.id===id);
+      if(!card){render();return;}
+      card.insertAdjacentHTML('beforeend',renderDetailHtml(detailCache[id]));
+      const btn=card.querySelector('button[data-act="detail"]');if(btn)btn.textContent='收起';
     }
     $('list').addEventListener('click',async e=>{
-      const card=e.target.closest('.card');if(card){sel=Number(card.dataset.idx);document.querySelectorAll('.card.sel').forEach(c=>c.classList.remove('sel'));card.classList.add('sel');}
+      const card=e.target.closest('.card');if(card)moveSel(Number(card.dataset.idx),false);
       const t=e.target.closest('[data-act]');if(!t)return;const {act,id,ref}=t.dataset;
-      if(act==='ref'){await navigator.clipboard.writeText(ref).catch(()=>{});toast(`已复制编号 ${ref}`);}
-      else if(act==='copy')await actCopy(id);
-      else if(act==='detail')await openDetail(id);
-      else if(act==='reveal'){const r=await fetch(`/api/reveal/${encodeURIComponent(id)}`,{method:'POST'});toast(r.ok?'已在资源管理器打开':'文件不存在');}
-      else if(act==='del'){await fetch(`/api/item/${encodeURIComponent(id)}`,{method:'DELETE'});toast('已删除');load(true);}
+      if(act==='ref'){await navigator.clipboard.writeText(ref).catch(()=>{});toast(`已复制 ${ref}`);}
+      else if(act==='copy')await actCopy(id,'path');
+      else if(act==='copy-body')await actCopy(id,'content');
+      else if(act==='detail')await toggleDetail(id);
+      else if(act==='reveal'){const r=await fetch(`/api/reveal/${encodeURIComponent(id)}`,{method:'POST'});toast(r.ok?'已定位':'文件不存在');}
+      else if(act==='del'){if(expandedId===id)expandedId=null;await fetch(`/api/item/${encodeURIComponent(id)}`,{method:'DELETE'});toast('已删除');load(true);}
     });
-    $('tabs').addEventListener('click',e=>{const b=e.target.closest('.tab');if(!b)return;document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));b.classList.add('active');cat=b.dataset.cat;sel=0;load(true);});
+    $('tabs').addEventListener('click',e=>{const b=e.target.closest('.tab');if(!b)return;document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));b.classList.add('active');cat=b.dataset.cat;sel=0;expandedId=null;load(true);});
     let st=null;$('search-input').addEventListener('input',e=>{q=e.target.value;clearTimeout(st);st=setTimeout(()=>load(true),90);});
     $('btn-refresh').onclick=()=>{load(true);toast('已刷新');};
-    $('btn-clear').onclick=async()=>{if(!confirm('确定清空所有记录？本地原文件不会受影响。'))return;await fetch('/api/clear',{method:'POST'});toast('已清空');load(true);};
-    $('modal-backdrop').onclick=e=>{if(e.target.id==='modal-backdrop')closeModal();};
+    let clearArmed=false,clearT=null;
+    function resetClear(){clearArmed=false;clearTimeout(clearT);$('btn-clear').textContent='清空';}
+    $('btn-clear').onclick=async()=>{
+      if(!clearArmed){clearArmed=true;$('btn-clear').textContent='确认清空';clearT=setTimeout(resetClear,3000);return;}
+      resetClear();expandedId=null;await fetch('/api/clear',{method:'POST'});toast('已清空');load(true);
+    };
+    document.addEventListener('click',e=>{if(clearArmed&&e.target!==$('btn-clear'))resetClear();});
     document.addEventListener('keydown',e=>{
-      const inS=document.activeElement===$('search-input'),mOpen=$('modal-backdrop').classList.contains('open');
-      if(e.key==='Escape'){if(mOpen)closeModal();else if(inS)$('search-input').blur();return;}
-      if(mOpen)return;if(e.key==='/'&&!inS){e.preventDefault();$('search-input').focus();return;}if(inS||!items.length)return;
-      if(e.key==='ArrowDown'||e.key==='j'){e.preventDefault();sel=(sel+1)%items.length;render($('hotkey-text').textContent);document.querySelector('.card.sel')?.scrollIntoView({block:'nearest'});}
-      else if(e.key==='ArrowUp'||e.key==='k'){e.preventDefault();sel=(sel-1+items.length)%items.length;render($('hotkey-text').textContent);document.querySelector('.card.sel')?.scrollIntoView({block:'nearest'});}
+      const inS=document.activeElement===$('search-input');
+      if(e.key==='Escape'){if(clearArmed){resetClear();return;}if(inS)$('search-input').blur();else if(expandedId){collapseCard(expandedId);expandedId=null;}return;}
+      if(e.key==='/'&&!inS){e.preventDefault();$('search-input').focus();return;}if(inS||!items.length)return;
+      if(e.key==='ArrowDown'||e.key==='j'){e.preventDefault();moveSel((sel+1)%items.length,true);}
+      else if(e.key==='ArrowUp'||e.key==='k'){e.preventDefault();moveSel((sel-1+items.length)%items.length,true);}
       else if(e.key==='Enter'){e.preventDefault();actCopy(items[sel].id);}
-      else if(e.key===' '){e.preventDefault();openDetail(items[sel].id);}
+      else if(e.key===' '){e.preventDefault();toggleDetail(items[sel].id);}
       else if(e.key==='Delete'){e.preventDefault();fetch(`/api/item/${encodeURIComponent(items[sel].id)}`,{method:'DELETE'}).then(()=>{toast('已删除');load(true);});}
     });
+    function moveSel(next,scroll=true){
+      sel=next;
+      const prev=document.querySelector('.card.sel');if(prev)prev.classList.remove('sel');
+      const cur=document.querySelector(`.card[data-idx="${sel}"]`);if(cur){cur.classList.add('sel');if(scroll)cur.scrollIntoView({block:'nearest'});}
+    }
     function connectSse(){const es=new EventSource('/api/events');es.onopen=()=>$('live-dot').classList.remove('off');es.onmessage=()=>load(false);es.onerror=()=>{$('live-dot').classList.add('off');es.close();setTimeout(connectSse,2500);};}
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)load(false);});
     load(true);connectSse();

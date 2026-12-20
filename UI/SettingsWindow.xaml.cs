@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using AnyPath.Core;
@@ -8,86 +9,190 @@ namespace AnyPath.UI;
 
 public partial class SettingsWindow : Window
 {
-    private readonly AppConfig _draft;
-    private readonly HotkeyManager _hotkey;
-    private readonly Shortcut _originalShortcut;
-    private bool _recording, _saved;
+    private readonly AppConfig _draft, _current;
+    private readonly HotkeyManager? _hotkey;
+    private HotkeyAction? _recordingAction;
+    private bool _loading = true;
 
-    public SettingsWindow(AppConfig config, HotkeyManager hotkey)
+    public SettingsWindow(AppConfig config, HotkeyManager? hotkey)
     {
         InitializeComponent();
-        NativeMethods.GetCursorPos(out var pt);
-        var (area, _) = NativeMethods.GetMonitorWorkAreaDip(pt);
-        Height = MaxHeight = Math.Max(480, Math.Min(640, area.Height - 40));
-        _draft = config.Clone(); _hotkey = hotkey; _originalShortcut = hotkey.Current ?? _draft.Shortcut;
+        _current = config;
+        _draft = config.Clone(); _hotkey = hotkey;
+        SyncThemeSelection();
         QuotePathsCheck.IsChecked = _draft.QuotePathsWithSpaces;
         NotificationsCheck.IsChecked = _draft.EnableNotifications;
         BrowserPickerCheck.IsChecked = _draft.EnableBrowserPicker;
-        LaunchAtLoginCheck.IsChecked = StartupManager.IsEnabled();
+        LaunchAtLoginCheck.IsEnabled = hotkey != null;
+        LaunchAtLoginCheck.IsChecked = hotkey != null && StartupManager.IsEnabled();
+        if (hotkey == null) FooterStatus.Text = "预览 · 不会改动个人设置";
         MaxHistoryBox.Text = _draft.MaxHistory.ToString();
-        HotkeyText.Text = _draft.HotkeyLabel;
         BridgeText.Text = $"http://{_draft.BridgeHost}:{_draft.BridgePort}/";
+        RefreshHotkeyLabels();
+        _loading = false;
         Theme.Changed += OnThemeChanged;
         SourceInitialized += (_, _) => NativeMethods.ApplyWindowChrome(new WindowInteropHelper(this).Handle);
-        Loaded += (_, _) => { Left = area.Left + Math.Max(0, (area.Width - ActualWidth) / 2); Top = area.Top + 24; Focus(); };
+        Loaded += (_, _) => Focus();
     }
 
     private void OnThemeChanged(object? s, EventArgs e) => NativeMethods.ApplyWindowChrome(new WindowInteropHelper(this).Handle);
 
+    private void SyncThemeSelection()
+    {
+        var option = _draft.ThemeMode switch { "light" => ThemeLight, "dark" => ThemeDark, _ => ThemeSystem };
+        option.IsChecked = true;
+    }
+
+    private void ThemeChanged(object sender, RoutedEventArgs e)
+    {
+        if (_loading || sender is not System.Windows.Controls.RadioButton { Tag: string mode } || _draft.ThemeMode == mode) return;
+        // A color choice must not re-register global shortcuts or touch the startup setting.
+        var previous = _current.ThemeMode;
+        _current.ThemeMode = mode;
+        if (_hotkey != null && !_current.Save())
+        {
+            _current.ThemeMode = previous;
+            SyncThemeSelection();
+            FooterStatus.Text = "主题保存失败，已还原";
+            return;
+        }
+        _draft.ThemeMode = mode;
+        Theme.Select(mode);
+        FooterStatus.Text = _hotkey == null ? "预览 · 本次有效" : "已保存外观主题";
+    }
+
+    private void RefreshHotkeyLabels()
+    {
+        HotkeyText.Text = _draft.HotkeyLabel;
+        HistoryHotkeyText.Text = _draft.HistoryHotkeyLabel;
+        ShelfHotkeyText.Text = _draft.ShelfHotkeyLabel;
+        RecordCaptureBtn.Content = _recordingAction == HotkeyAction.Capture ? "等待按键…" : "录制";
+        RecordHistoryBtn.Content = _recordingAction == HotkeyAction.History ? "等待按键…" : "录制";
+        RecordShelfBtn.Content = _recordingAction == HotkeyAction.Shelf ? "等待按键…" : "录制";
+    }
+
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
-        if (!_recording) { if (e.Key == Key.Escape) { Cancel_Click(this, e); e.Handled = true; return; } base.OnPreviewKeyDown(e); return; }
+        if (_recordingAction is null)
+        {
+            if (e.Key == Key.Escape) { if (!e.IsRepeat) Close_Click(this, e); e.Handled = true; return; }
+            if (e.Key == Key.Enter && MaxHistoryBox.IsKeyboardFocusWithin) { CommitMaxHistory(); e.Handled = true; return; }
+            base.OnPreviewKeyDown(e);
+            return;
+        }
         e.Handled = true;
-        if (e.Key == Key.Escape) { StopRecording("已取消录制，保留原快捷键。"); return; }
+        if (e.Key == Key.Escape) { StopRecording("已取消录制"); return; }
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        if (!Shortcut.TryFromKeyEvent(key, Keyboard.Modifiers, out var sc, out var err) || sc is null) { RecordStatus.Text = err; return; }
-        if (!_hotkey.TryRegister(sc, out err)) { RecordStatus.Text = err + " 请换一个组合键。"; return; }
-        _draft.ApplyShortcut(sc.Spec); HotkeyText.Text = sc.Label; RecordButton.Content = "重新录制";
-        RecordStatus.Text = $"已录制 {sc.Label}，点击保存生效。"; FooterStatus.Text = "快捷键已临时切换，取消会还原。";
-        _recording = false;
+        if (!Shortcut.TryFromKeyEvent(key, Keyboard.Modifiers, out var sc, out var err) || sc is null) { ShowRecordStatus(err); return; }
+        var target = _recordingAction.Value;
+        var prev = _draft.Clone();
+        ApplyDraftHotkey(target, sc.Spec);
+        _recordingAction = null;
+        if (!CommitDraft($"已更新为 {sc.Label}"))
+        {
+            _draft.CopyFrom(prev);
+            _hotkey?.CancelRecording();
+            RefreshHotkeyLabels();
+            ShowRecordStatus($"{sc.Label} 已被占用，请换一个组合键");
+            return;
+        }
+        RefreshHotkeyLabels();
+        ShowRecordStatus($"已更新为 {sc.Label}");
+    }
+
+    private void ApplyDraftHotkey(HotkeyAction action, string? spec)
+    {
+        if (action == HotkeyAction.Capture && spec is not null) _draft.ApplyShortcut(spec);
+        else if (action == HotkeyAction.History) _draft.ApplyHistoryShortcut(spec);
+        else if (action == HotkeyAction.Shelf) _draft.ApplyShelfShortcut(spec);
     }
 
     private void RecordButton_Click(object s, RoutedEventArgs e)
     {
-        _hotkey.BeginRecording(); _recording = true;
-        RecordButton.Content = "等待按键…"; RecordStatus.Text = "请按下新的组合键；按 Esc 取消。";
+        if (s is not System.Windows.Controls.Button { Tag: string tag } || !Enum.TryParse<HotkeyAction>(tag, out var action)) return;
+        if (_recordingAction is null) _hotkey?.BeginRecording();
+        _recordingAction = action;
+        RefreshHotkeyLabels();
+        ShowRecordStatus("请按组合键，Esc 取消");
         Focus(); Keyboard.Focus(this);
     }
 
     private void ResetButton_Click(object s, RoutedEventArgs e)
     {
-        _recording = false; _draft.ApplyShortcut("ctrl+2");
-        HotkeyText.Text = _draft.HotkeyLabel; RecordButton.Content = "录制快捷键";
-        RecordStatus.Text = "已恢复默认 Ctrl+2，点击保存生效。"; FooterStatus.Text = "尚未保存。";
-        _hotkey.TryRegister(_draft.Shortcut, out _);
+        if (_recordingAction is not null) { _recordingAction = null; _hotkey?.CancelRecording(); }
+        _draft.ApplyShortcut("alt+2");
+        if (CommitDraft("已恢复默认 Alt+2")) ShowRecordStatus("已恢复默认 Alt+2");
+        RefreshHotkeyLabels();
+    }
+
+    private void ClearHotkey_Click(object s, RoutedEventArgs e)
+    {
+        if (s is not System.Windows.Controls.Button { Tag: string tag } || !Enum.TryParse<HotkeyAction>(tag, out var action)) return;
+        if (_recordingAction is not null) { _recordingAction = null; _hotkey?.CancelRecording(); }
+        ApplyDraftHotkey(action, null);
+        CommitDraft("已清除快捷键");
+        ShowRecordStatus("");
+        RefreshHotkeyLabels();
     }
 
     private void StopRecording(string msg)
     {
-        _recording = false; RecordButton.Content = "录制快捷键"; RecordStatus.Text = msg;
-        _hotkey.TryRegister(_originalShortcut, out _); _draft.ApplyShortcut(_originalShortcut.Spec); HotkeyText.Text = _originalShortcut.Label;
+        _recordingAction = null;
+        _hotkey?.CancelRecording();
+        RefreshHotkeyLabels();
+        ShowRecordStatus(msg);
     }
 
-    private void Save_Click(object s, RoutedEventArgs e)
+    private void ShowRecordStatus(string msg)
     {
-        if (_recording) StopRecording("已自动取消录制。");
-        if (!int.TryParse(MaxHistoryBox.Text.Trim(), out var max) || max is < 1 or > 200)
-        { RecordStatus.Text = "历史条数需要是 1–200 的整数。"; MaxHistoryBox.Focus(); return; }
-        _draft.MaxHistory = max; _draft.QuotePathsWithSpaces = QuotePathsCheck.IsChecked == true;
+        RecordStatus.Text = msg;
+        RecordStatus.Visibility = string.IsNullOrWhiteSpace(msg) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void ToggleChanged(object s, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        _draft.QuotePathsWithSpaces = QuotePathsCheck.IsChecked == true;
         _draft.EnableNotifications = NotificationsCheck.IsChecked == true;
         _draft.EnableBrowserPicker = BrowserPickerCheck.IsChecked == true;
         _draft.LaunchAtLogin = LaunchAtLoginCheck.IsChecked == true;
-        if (App.CurrentApp?.ApplySettings(_draft) == false) { RecordStatus.Text = "快捷键未生效，请换一个组合键。"; _hotkey.TryRegister(_originalShortcut, out _); return; }
-        StartupManager.SetEnabled(_draft.LaunchAtLogin);
-        _draft.Save(); _saved = true; Close();
+        CommitDraft("已自动保存");
     }
 
-    private void Cancel_Click(object s, RoutedEventArgs e) { _saved = false; Close(); }
+    private void MaxHistoryBox_LostFocus(object s, RoutedEventArgs e) { if (!_loading) CommitMaxHistory(); }
+
+    private void CommitMaxHistory()
+    {
+        if (!int.TryParse(MaxHistoryBox.Text.Trim(), out var max) || max is < 1 or > 200)
+        {
+            FooterStatus.Text = "历史条数需要是 1-200 的整数";
+            MaxHistoryBox.Text = _draft.MaxHistory.ToString();
+            return;
+        }
+        if (max == _draft.MaxHistory && max == _draft.MaxVisibleHistory) return;
+        _draft.MaxHistory = max;
+        _draft.MaxVisibleHistory = max;
+        CommitDraft($"已保留最近 {max} 条历史");
+    }
+
+    private bool CommitDraft(string okMessage)
+    {
+        var ok = App.CurrentApp?.ApplySettings(_draft, silent: true) == true;
+        FooterStatus.Text = ok ? _hotkey == null ? "预览 · 未写入个人设置" : okMessage : "保存失败，请检查提示。";
+        return ok;
+    }
+
+    private void Close_Click(object s, RoutedEventArgs e)
+    {
+        if (_recordingAction is not null) StopRecording("已取消录制。");
+        CommitMaxHistory();
+        Close();
+    }
 
     protected override void OnClosed(EventArgs e)
     {
         Theme.Changed -= OnThemeChanged;
-        if (!_saved && (_recording || _draft.Shortcut.Spec != _originalShortcut.Spec)) _hotkey.TryRegister(_originalShortcut, out _);
+        if (_recordingAction is not null) _hotkey?.CancelRecording();
         base.OnClosed(e);
         App.CurrentApp?.OnSettingsClosed();
     }

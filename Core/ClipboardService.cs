@@ -13,6 +13,11 @@ public static class ClipboardService
     private static readonly Regex AHrefRe = new(@"<a\b[^>]*\bhref\s*=\s*[""'](?<u>[^""']+)[""']", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex MediaLinkRe = new(@"\.(png|jpe?g|gif|webp|svg|mp4|webm|mov|m3u8|mp3|wav|flac|pdf)(\?|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly uint HtmlFormatId = NativeMethods.RegisterClipboardFormat("HTML Format");
+    private static readonly uint ExcludeMonitorFormatId = NativeMethods.RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
+    private static readonly uint CanIncludeHistoryFormatId = NativeMethods.RegisterClipboardFormat("CanIncludeInClipboardHistory");
+    private static readonly uint CanUploadCloudFormatId = NativeMethods.RegisterClipboardFormat("CanUploadToCloudClipboard");
+
+    public sealed record ClipboardSnapshot(uint Sequence, string? PlainText, bool HadText);
 
     public static string LastPlainText { get; private set; } = "";
     public static IntPtr OwnerHwnd { get; set; }
@@ -115,7 +120,43 @@ public static class ClipboardService
         catch { return null; }
     }
 
-    public static bool SetPlainText(string text)
+    public static ClipboardSnapshot CaptureSnapshot()
+    {
+        var seq = Sequence;
+        string? text = null;
+        var hadText = false;
+        TryWithClipboard(() =>
+        {
+            if (NativeMethods.IsClipboardFormatAvailable(NativeMethods.CF_HDROP)) return false;
+            if (!NativeMethods.IsClipboardFormatAvailable(NativeMethods.CF_UNICODETEXT)) return false;
+            var d = NativeMethods.GetClipboardData(NativeMethods.CF_UNICODETEXT);
+            if (d == IntPtr.Zero) return false;
+            var ptr = NativeMethods.GlobalLock(d);
+            if (ptr == IntPtr.Zero) return false;
+            try
+            {
+                var max = (int)Math.Min((long)NativeMethods.GlobalSize(d) / 2, 4_000_000);
+                if (max <= 0) return false;
+                var s = Marshal.PtrToStringUni(ptr, max);
+                text = s.IndexOf('\0') is >= 0 and var nul ? s[..nul] : s;
+                hadText = true;
+                return true;
+            }
+            finally { NativeMethods.GlobalUnlock(d); }
+        }, out _, retries: 2);
+        return new ClipboardSnapshot(seq, text, hadText);
+    }
+
+    public static bool RestoreSnapshot(ClipboardSnapshot? snapshot)
+    {
+        if (snapshot is null || !snapshot.HadText || snapshot.PlainText is null) return false;
+        if (Sequence == snapshot.Sequence) return true;
+        return WritePlainText(snapshot.PlainText, excludeFromHistory: true, remember: false);
+    }
+
+    public static bool SetPlainText(string text) => WritePlainText(text, excludeFromHistory: false, remember: true);
+
+    public static bool WritePlainText(string text, bool excludeFromHistory, bool remember)
     {
         var value = text ?? "";
         if (TryWithClipboard(() =>
@@ -130,17 +171,37 @@ public static class ClipboardService
                 try { var chars = value.ToCharArray(); Marshal.Copy(chars, 0, ptr, chars.Length); Marshal.WriteInt16(ptr, chars.Length * 2, 0); }
                 finally { NativeMethods.GlobalUnlock(mem); }
                 if (NativeMethods.SetClipboardData(NativeMethods.CF_UNICODETEXT, mem) == IntPtr.Zero) return false;
-                mem = IntPtr.Zero; Remember(value); return true;
+                mem = IntPtr.Zero;
+                if (excludeFromHistory)
+                {
+                    SetDwordFormat(ExcludeMonitorFormatId, 0);
+                    SetDwordFormat(CanIncludeHistoryFormatId, 0);
+                    SetDwordFormat(CanUploadCloudFormatId, 0);
+                }
+                if (remember) Remember(value);
+                return true;
             }
             finally { if (mem != IntPtr.Zero) NativeMethods.GlobalFree(mem); }
         }, out var ok, retries: 6) && ok) return true;
 
-        if (IsSta)
+        if (!excludeFromHistory && IsSta)
             for (var i = 0; i < 3; i++)
-                try { var d = new DataObject(); d.SetData(DataFormats.UnicodeText, value); Clipboard.SetDataObject(d, true); Remember(value); return true; }
+                try { var d = new DataObject(); d.SetData(DataFormats.UnicodeText, value); Clipboard.SetDataObject(d, true); if (remember) Remember(value); return true; }
                 catch { Thread.Sleep(30 + i * 20); }
         AppPaths.Log("clipboard write failed");
         return false;
+    }
+
+    private static void SetDwordFormat(uint formatId, uint value)
+    {
+        if (formatId == 0) return;
+        var h = NativeMethods.GlobalAlloc(NativeMethods.GMEM_MOVEABLE, (UIntPtr)4);
+        if (h == IntPtr.Zero) return;
+        var ptr = NativeMethods.GlobalLock(h);
+        if (ptr == IntPtr.Zero) { NativeMethods.GlobalFree(h); return; }
+        try { Marshal.WriteInt32(ptr, unchecked((int)value)); }
+        finally { NativeMethods.GlobalUnlock(h); }
+        if (NativeMethods.SetClipboardData(formatId, h) == IntPtr.Zero) NativeMethods.GlobalFree(h);
     }
 
     public static List<string> ExtractMediaUrlsFromHtml(string html, string? baseUrl = null)
