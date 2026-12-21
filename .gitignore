@@ -9,4 +9,12 @@ installer/*.exe
 *.suo
 .vs/
 .vscode/
+
+# Local private files (never commit to public repo)
 .local/
+CLAUDE.local.md
+AGENTS.local.md
+*.local.md
+work/
+docs/tasks/
+docs/superpowers/
