@@ -1,0 +1,59 @@
+name: Bug report
+description: Something does not work as expected / 有地方坏了
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. One problem per issue, please. 一个 Issue 只报一个问题。
+  - type: input
+    id: version
+    attributes:
+      label: AnyPath version / 版本
+      description: The installer or zip name shows it, e.g. AnyPath-Setup-1.3.0.exe. 看下载的安装包文件名。
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version / 系统版本
+      description: e.g. Windows 11 24H2
+    validations:
+      required: true
+  - type: input
+    id: target
+    attributes:
+      label: Which app were you capturing from / 在哪个软件里按的快捷键
+      description: e.g. Explorer, VS Code, Chrome, Obsidian
+    validations:
+      required: true
+  - type: input
+    id: hotkey
+    attributes:
+      label: Hotkey used / 用的快捷键
+      description: e.g. Alt+2, Alt+3
+    validations:
+      required: false
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 复现步骤
+      description: Start from a fresh open. 从刚打开开始写。
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. actual / 期望和实际
+      placeholder: I expected … but saw …
+    validations:
+      required: true
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshot or recording / 截图或录屏
+      description: Drag files here. Please blur anything private. 拖进来即可，私人信息请先打码。
